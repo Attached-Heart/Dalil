@@ -1,0 +1,88 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>لوحة التحكم — صراوة بلدنا</title>
+<script src="config.js"></script>
+<style>
+:root{--g:#145a45;--bg:#f5f8f3;--c:#fff;--t:#172b24;--m:#6b7c74;--b:#d9e3dc}
+@media(prefers-color-scheme:dark){:root{--bg:#10201a;--c:#182c24;--t:#e8f1ec;--m:#9bb0a6;--b:#2c453a}}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Tahoma,sans-serif;background:var(--bg);color:var(--t)}
+header{background:var(--g);color:#fff;padding:12px 14px;display:flex;gap:10px;align-items:center;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0;flex:1}
+main{padding:12px;max-width:1400px;margin:auto}
+button,select,input,textarea{font:inherit;color:inherit}
+button{background:var(--g);color:#fff;border:0;border-radius:10px;padding:8px 12px;cursor:pointer}
+button.s{background:var(--c);color:var(--t);border:1px solid var(--b)}button.d{background:#b3261e}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+.bar input,.bar select{padding:8px;border:1px solid var(--b);border-radius:10px;background:var(--c)}
+.wrap{overflow:auto;background:var(--c);border:1px solid var(--b);border-radius:12px;max-height:72vh}
+table{border-collapse:collapse;width:max-content;min-width:100%}
+th,td{border-bottom:1px solid var(--b);padding:4px;vertical-align:top;text-align:start}
+th{position:sticky;top:0;background:var(--c);font-size:12px;color:var(--m);white-space:nowrap;padding:8px 6px}
+td textarea{width:170px;min-height:34px;border:1px solid transparent;background:transparent;border-radius:6px;padding:5px;resize:vertical}
+td textarea:focus{border-color:var(--g);background:var(--bg)}td textarea.ch{background:#fff3c4;color:#000}
+td.ro{font-size:12px;color:var(--m);padding:6px;white-space:nowrap}
+td.act{white-space:nowrap;position:sticky;inset-inline-start:0;background:var(--c)}
+#login{max-width:340px;margin:18vh auto;background:var(--c);padding:20px;border-radius:14px;border:1px solid var(--b)}
+#login input{width:100%;padding:10px;margin:10px 0;border:1px solid var(--b);border-radius:10px;background:var(--bg)}
+#msg{position:fixed;bottom:14px;inset-inline:14px;background:#222;color:#fff;padding:10px 14px;border-radius:12px;display:none;z-index:9;text-align:center}
+small{color:var(--m)}
+</style></head><body>
+<div id="login"><h2 style="margin:0">لوحة التحكم</h2><small>أدخل مفتاح الإدارة (ADMIN_TOKEN)</small><input id="tok" type="password" autocomplete="current-password"><button id="go" style="width:100%">دخول</button></div>
+<div id="app" hidden>
+<header><h1>لوحة التحكم</h1><button class="s" id="out">خروج</button></header>
+<main>
+<div class="bar"><select id="tb"></select><input id="q" placeholder="بحث"><button class="s" id="rf">تحديث</button><button id="add">+ صف جديد</button><button class="s" id="imp">استيراد CSV</button><button class="s" id="exp">تصدير CSV</button><button class="s" id="sync">🔄 مزامنة من الشيت</button><span id="extra"></span><small id="cnt"></small></div>
+<p><small id="syncst"></small></p>
+<div class="wrap"><table id="grid"></table></div>
+<p><small>الأنشطة والأقسام والإعدادات والتحديثات والإشعارات مصدرها الشيت (تتحدّث بالمزامنة اليومية أو زر «مزامنة من الشيت») فعدّلها في الشيت. التعديل يتلوّن بالأصفر حتى تضغط «حفظ» في نفس الصف. الأوقات تُسجَّل تلقائيًا. التقييمات: اكتب «نعم» في عمود «معتمد» لإظهار التعليق. الردود: اكتب في «رد الإدارة».</small></p>
+</main></div>
+<input type="file" id="file" accept=".csv,text/csv" hidden><div id="msg"></div>
+<script>
+const $=id=>document.getElementById(id),API=(window.API||"").replace(/\/$/,"");
+let TOK=sessionStorage.getItem("tok")||"",SCH={},rows=[];
+const msg=(t,ms=2200)=>{const m=$("msg");m.textContent=t;m.style.display="block";clearTimeout(msg.t);msg.t=setTimeout(()=>m.style.display="none",ms)};
+async function api(path,body){const r=await fetch(API+"/admin/"+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+TOK,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){sessionStorage.removeItem("tok");location.reload();throw new Error("unauthorized")}const j=await r.json();if(j.error)throw new Error(j.error);return j}
+const fmt=ms=>ms?new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Cairo",dateStyle:"short",timeStyle:"short"}).format(new Date(ms)):"";
+const tb=()=>$("tb").value,cols=()=>SCH[tb()].cols;
+async function boot(){
+  try{SCH=await api("schema")}catch(e){$("login").hidden=false;if(TOK)msg("مفتاح غير صحيح");return}
+  $("login").hidden=true;$("app").hidden=false;sessionStorage.setItem("tok",TOK);
+  $("tb").innerHTML=Object.entries(SCH).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join("");load()}
+async function load(){
+  const j=await api(`rows?t=${tb()}&q=${encodeURIComponent($("q").value)}&limit=300`);rows=j.rows;$("cnt").textContent=`${rows.length} من ${j.total}`;draw();extras()}
+function extras(){const t=tb(),e=$("extra");e.innerHTML="";
+  if(t==="categories"){const b=document.createElement("button");b.className="s";b.textContent="تحميل الأقسام الافتراضية";b.onclick=async()=>{const j=await api("seed-cats?t=categories",{});msg(j.msg||"تم تحميل "+j.rows+" صف");load()};e.append(b)}}
+function draw(){
+  const C=cols();let h="<tr><th></th>"+C.map(c=>`<th>${c[1]}</th>`).join("")+"</tr>";
+  h+=rows.map((r,i)=>`<tr data-i="${i}"><td class="act"><button data-s>حفظ</button> <button class="d" data-d>حذف</button>${tb()==="requests"&&r.status!=="تم"?' <button class="s" data-a>اعتماد ✓</button>':""}</td>`+C.map(c=>c[2]==="t"?`<td class="ro">${fmt(r[c[0]])}</td>`:`<td><textarea rows="1" data-k="${c[0]}">${String(r[c[0]]==null?"":r[c[0]]).replace(/&/g,"&amp;").replace(/</g,"&lt;")}</textarea></td>`).join("")+"</tr>").join("");
+  $("grid").innerHTML=h}
+$("grid").addEventListener("input",e=>{if(e.target.dataset.k)e.target.classList.add("ch")});
+$("grid").addEventListener("click",async e=>{const tr=e.target.closest("tr[data-i]");if(!tr)return;const r=rows[tr.dataset.i];
+  try{
+  if(e.target.dataset.s!==undefined){const data={};tr.querySelectorAll("textarea").forEach(t=>data[t.dataset.k]=t.value);await api("save?t="+tb(),{id:r._id||0,data});msg("تم الحفظ");if(!r._id)load();else tr.querySelectorAll("textarea.ch").forEach(t=>t.classList.remove("ch"))}
+  if(e.target.dataset.d!==undefined&&confirm("حذف هذا الصف؟")){if(r._id)await api("delete?t="+tb(),{id:r._id});rows.splice(tr.dataset.i,1);draw();msg("تم الحذف")}
+  if(e.target.dataset.a!==undefined&&confirm("إضافة الطلب كنشاط جديد؟")){await api("approve?t=requests",{id:r._id});msg("تمت الإضافة في الأنشطة");load()}
+  }catch(x){msg("خطأ: "+x.message,4000)}});
+$("add").onclick=()=>{rows.unshift({});draw();$("grid").querySelector("textarea")?.focus()};
+$("rf").onclick=load;$("q").onkeydown=e=>{if(e.key==="Enter")load()};$("tb").onchange=()=>{$("q").value="";load()};
+$("go").onclick=()=>{TOK=$("tok").value.trim();boot()};$("tok").onkeydown=e=>{if(e.key==="Enter")$("go").click()};$("out").onclick=()=>{sessionStorage.removeItem("tok");location.reload()};
+function parseCsv(t){const o=[];let r=[],c="",q=false;t=t.replace(/^\uFEFF/,"");for(let i=0;i<t.length;i++){const ch=t[i];if(q){if(ch=='"'){if(t[i+1]=='"'){c+='"';i++}else q=false}else c+=ch}else if(ch=='"')q=true;else if(ch==","){r.push(c);c=""}else if(ch=="\n"||ch=="\r"){if(ch=="\r"&&t[i+1]=="\n")i++;r.push(c);c="";o.push(r);r=[]}else c+=ch}if(c||r.length){r.push(c);o.push(r)}return o}
+$("imp").onclick=()=>$("file").click();
+$("file").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;
+  const all=parseCsv(await f.text()),H=all[0]||[],R=all.slice(1).filter(r=>r.some(x=>x&&x.trim())).map(r=>Object.fromEntries(H.map((h,i)=>[h.trim(),r[i]||""])));
+  if(!R.length)return msg("الملف فارغ");
+  const rep=confirm(`سيتم استيراد ${R.length} صف إلى «${SCH[tb()].label}».\nموافق = استبدال كل البيانات الحالية\nإلغاء = إضافة فوق الموجود`);
+  if(rep&&!confirm("تأكيد أخير: سيتم حذف بيانات الجدول الحالية قبل الاستيراد."))return;
+  try{let n=0;for(let i=0;i<R.length;i+=100){const j=await api("import?t="+tb(),{rows:R.slice(i,i+100),replace:rep&&i===0,first:i===0});n+=j.n;msg(`تم ${Math.min(i+100,R.length)} / ${R.length}`)}msg("تم الاستيراد: "+n,4000);load()}catch(x){msg("خطأ: "+x.message,5000)}};
+$("exp").onclick=()=>{const C=cols(),esc=v=>{v=String(v==null?"":v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const csv="\uFEFF"+[C.map(c=>c[1]).join(","),...rows.map(r=>C.map(c=>esc(c[2]==="t"?fmt(r[c[0]]):r[c[0]])).join(","))].join("\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=tb()+".csv";a.click()};
+
+function showSync(j){const el=$("syncst");if(!j||j.none){el.textContent="لسه ما حصلتش مزامنة من الشيت.";return}
+  el.textContent="آخر مزامنة: "+fmt(j.at)+(j.by==="cron"?" (تلقائي)":" (يدوي)")+" — "+j.rep.map(x=>x.label+": "+(x.err?"❌ "+x.err:x.skip?"⚠️ "+x.skip:"✅ "+x.rows)).join(" · ")}
+$("sync").onclick=async()=>{if(!confirm("هيتم استبدال الأنشطة والأقسام والإعدادات والتحديثات والإشعارات في قاعدة البيانات بما في الشيت. متأكد؟"))return;
+  const b=$("sync");b.disabled=true;b.textContent="جاري المزامنة…";
+  try{const j=await api("sync",{});showSync(j);msg(j.ok?"تمت المزامنة":"المزامنة خلصت بأخطاء — شوف التفاصيل تحت",4000);load()}catch(x){msg("خطأ: "+x.message,5000)}
+  b.disabled=false;b.textContent="🔄 مزامنة من الشيت"};
+const _boot=boot;boot=async function(){await _boot();try{showSync(await api("sync-status"))}catch(e){}};
+if(TOK)boot();else $("login").hidden=false;
+</script></body></html>
