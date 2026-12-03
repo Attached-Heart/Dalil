@@ -1,1 +1,1 @@
-window.API="https://dalil.sarawa1.workers.dev";
+window.API=location.origin+"/api";
