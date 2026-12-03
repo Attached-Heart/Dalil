@@ -1,0 +1,27 @@
+name = "dalil"
+main = "worker/src/index.js"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# الـ Worker يشتغل بس على /api و/photo، وباقي الصفحات بتتقدم مباشرة من فولدر public
+run_worker_first = ["/api/*", "/photo/*"]
+
+[vars]
+# رابط «النشر على الويب» للشيت (الجزء 2PACX... من رابط الـ CSV المنشور)
+SHEET_PUB = "2PACX-1vRbA3E4WP9rCzjVQNkpKao6CZAZux9-ZSSTiDB3-L7Bqu_fV4e7fMWvtKYqxCz-Oof8kZOXIfePhlza"
+# رقم كل تبويب (gid) — لازم مع SHEET_PUB. أضف باقي التبويبات بنفس الشكل بعد ما تنشرها:
+# SHEET_GIDS = "businesses=1447951354,categories=رقم,settings=رقم,updates=رقم,notifications=رقم"
+SHEET_GIDS = "businesses=1447951354"
+# بديل: SHEET_ID (الجزء بين /d/ و /edit) لو الشيت مشارك «أي شخص معه الرابط» بدل النشر على الويب
+SHEET_ID = ""
+
+[triggers]
+# مزامنة تلقائية كل 24 ساعة الساعة 01:00 UTC (حوالي 3 الفجر بتوقيت القاهرة)
+crons = ["0 1 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "village-db"
+database_id = "0a1c95b2-b01a-448f-8fba-7b0355bb340b"
