@@ -242,17 +242,19 @@ function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFE
     else c+=ch}
   if(c||r.length){r.push(c);o.push(r)}return o}
 async function fetchTab(env,tb){
-  const id=String(env.SHEET_ID||'').trim();
-  if(!id)throw new Error('SHEET_ID غير مضبوط في wrangler.toml');
+  const id=String(env.SHEET_ID||'').trim(),pub=String(env.SHEET_PUB||'').trim();
+  if(!id&&!pub)throw new Error('SHEET_PUB أو SHEET_ID غير مضبوط في wrangler.toml');
   const gids={};String(env.SHEET_GIDS||'').split(',').forEach(s=>{const i=s.indexOf('=');if(i>0)gids[s.slice(0,i).trim()]=s.slice(i+1).trim()});
-  const label=TABLES[tb].label,base='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id),tries=[];
-  if(gids[tb]!==undefined&&gids[tb]!=='')tries.push(base+'/export?format=csv&gid='+encodeURIComponent(gids[tb]));
-  else[...new Set([label,label.replace(/^ال/,'')])].forEach(n=>tries.push(base+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent(n)));
+  const label=TABLES[tb].label,gid=gids[tb],hasG=gid!==undefined&&gid!=='',tries=[];
+  if(hasG&&pub)tries.push('https://docs.google.com/spreadsheets/d/e/'+encodeURIComponent(pub)+'/pub?gid='+encodeURIComponent(gid)+'&single=true&output=csv');
+  else if(hasG&&id)tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid));
+  else if(id)[...new Set([label,label.replace(/^ال/,'')])].forEach(n=>tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent(n)));
+  else return null;
   let last='التبويب غير موجود';
   for(const u of tries){
     let r,txt;
     try{r=await fetch(u,{redirect:'follow',cf:{cacheTtl:0}});txt=await r.text()}catch(e){last='تعذر الاتصال بجوجل';continue}
-    if(!r.ok||/^\s*<(!doctype|html)/i.test(txt)){last='جوجل رفض الطلب ('+r.status+') — تأكد إن الشيت مشارك «أي شخص معه الرابط: مشاهد»';continue}
+    if(!r.ok||/^\s*<(!doctype|html)/i.test(txt)){last='جوجل رفض الطلب ('+r.status+') — تأكد إن الشيت منشور على الويب أو مشارك «أي شخص معه الرابط: مشاهد»';continue}
     const a=csvParse(txt),H=(a[0]||[]).map(x=>String(x).trim());
     const map=mapHeaders(tb,H);
     if(!map[SYNC_KEY[tb]]){last='ما لقيتش عمود «'+((ctOf(tb).find(x=>x[0]===SYNC_KEY[tb])||[])[1]||SYNC_KEY[tb])+'» في التبويب';continue}
@@ -268,6 +270,7 @@ async function syncSheet(env,who){
     const label=TABLES[tb].label;
     try{
       const rows=await fetchTab(env,tb);
+      if(rows===null){rep.push({t:tb,label,skip:'مفيش gid للتبويب ده في SHEET_GIDS — اتجاهل'});continue}
       if(!rows.length){rep.push({t:tb,label,skip:'التبويب فاضي — اتجاهل (البيانات الحالية زي ما هي)'});continue}
       await importRows(env,tb,rows,{replace:true,first:true,replaceAds:true,chunk:400});
       rep.push({t:tb,label,rows:rows.length})
