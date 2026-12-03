@@ -328,6 +328,9 @@ export default {
   async fetch(req,env,ctx){
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
     const url=new URL(req.url);
+    // الواجهة والـ API في مشروع واحد: كل مسارات الـ API تحت /api (والصور /photo)
+    if(!/^\/(api(\/|$)|photo\/)/.test(url.pathname))return env.ASSETS?env.ASSETS.fetch(req):new Response('not found',{status:404});
+    url.pathname=url.pathname.replace(/^\/api(?=\/|$)/,'')||'/';
     try{
       if(!env.DB)return T('error: D1 binding DB missing',500);
       await ensure(env);
