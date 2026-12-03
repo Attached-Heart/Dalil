@@ -1,1 +1,1 @@
-window.API="https://village-api.ضع-اسم-حسابك.workers.dev";
+window.API="https://dalil.sarawa1.workers.dev";
