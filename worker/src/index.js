@@ -1,0 +1,346 @@
+import {TABLES,ALIAS} from './tables.js';
+import {DEF_CATS} from './defcats.js';
+
+const TZ='Africa/Cairo',CODE_CH='abcdefghjkmnpqrstuvwxyz23456789';
+const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization','Access-Control-Max-Age':'86400'};
+const J=(o,s=200)=>new Response(JSON.stringify(o),{status:s,headers:{...CORS,'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});
+const T=(s,st=200)=>new Response(s,{status:st,headers:{...CORS,'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store'}});
+
+// ---------- أدوات ----------
+const c=(v,n)=>String(v==null?'':v).trim().slice(0,n||200);
+const nz=s=>String(s||'').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/\s+/g,' ').trim();
+const validUid=u=>{u=String(u||'');return u.length>=8&&u.length<=64};
+async function hid(u){u=String(u||'');if(!u)return'';const h=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(u)));let s='';h.forEach(b=>s+=String.fromCharCode(b));return btoa(s).slice(0,22)}
+const dtf=new Intl.DateTimeFormat('sv-SE',{timeZone:TZ,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const fmt=ms=>ms?dtf.format(new Date(ms)):'';
+const day=(ms=Date.now())=>fmt(ms).slice(0,10);
+function cairoToMs(str){const m=/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/.exec(String(str||'').trim());if(!m)return 0;
+  const g=Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5]);let t=g;
+  for(let i=0;i<2;i++){const f=fmt(t),p=/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(f);const off=Date.UTC(+p[1],p[2]-1,+p[3],+p[4],+p[5])-Math.floor(t/60000)*60000;t=g-off}
+  return t}
+function vc(a,b){const x=String(a).split('.'),y=String(b).split('.');for(let i=0;i<Math.max(x.length,y.length);i++){const q=(parseInt(x[i],10)||0)-(parseInt(y[i],10)||0);if(q)return q}return 0}
+const genCode=()=>{let s='';const r=crypto.getRandomValues(new Uint8Array(6));for(const b of r)s+=CODE_CH[b%CODE_CH.length];return s};
+const csvCell=v=>{v=String(v==null?'':v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const ctOf=name=>{const t=TABLES[name];return t&&t.cols};
+
+// ---------- إنشاء الجداول تلقائيًا ----------
+let ready=null;
+function ensure(env){
+  if(!ready){
+    const st=[env.DB.prepare('CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,ts INTEGER,data TEXT)'),env.DB.prepare('CREATE TABLE IF NOT EXISTS sync_state(id TEXT PRIMARY KEY,ts INTEGER,data TEXT)')];
+    for(const [n,t] of Object.entries(TABLES)){
+      st.push(env.DB.prepare(`CREATE TABLE IF NOT EXISTS ${n}(${t.cols.map(([k,,ty])=>k+' '+(ty==='i'||ty==='t'?'INTEGER DEFAULT 0':"TEXT DEFAULT ''")).join(',')})`));
+      t.uniq.forEach((u,i)=>st.push(env.DB.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS ux_${n}_${i} ON ${n}(${u})`)));
+    }
+    st.push(env.DB.prepare('CREATE INDEX IF NOT EXISTS ix_reviews_b ON reviews(business)'),env.DB.prepare('CREATE INDEX IF NOT EXISTS ix_feedback_u ON feedback(uid)'));
+    ready=env.DB.batch(st).catch(e=>{ready=null;throw e});
+  }
+  return ready;
+}
+const q=(env,sql,...b)=>env.DB.prepare(sql).bind(...b);
+const all=async(env,sql,...b)=>(await q(env,sql,...b).all()).results||[];
+const one=(env,sql,...b)=>q(env,sql,...b).first();
+const run=(env,sql,...b)=>q(env,sql,...b).run();
+// إدراج أو تحديث عدّاد
+const bump=(env,table,keys,incs)=>{
+  const kc=Object.keys(keys),ic=Object.keys(incs);
+  return run(env,`INSERT INTO ${table}(${[...kc,...ic].join(',')}) VALUES(${[...kc,...ic].map(()=>'?').join(',')}) ON CONFLICT(${kc.join(',')}) DO UPDATE SET ${ic.map(k=>`${k}=${k}+excluded.${k}`).join(',')}`,...kc.map(k=>keys[k]),...ic.map(k=>incs[k]));
+};
+
+// ---------- القراءة ----------
+async function cfgRead(env){const o={};(await all(env,'SELECT key,value FROM settings')).forEach(r=>{const k=c(r.key);if(k)o[k]=c(r.value,2000)});return o}
+async function catsRead(env){return (await all(env,'SELECT * FROM categories ORDER BY rowid')).filter(r=>c(r.sec)).map(r=>({'القسم':c(r.sec),'أيقونة القسم':c(r.sec_icon),'القسم الفرعي':c(r.sub),'أيقونة القسم الفرعي':c(r.sub_icon),'المهنة':c(r.prof),'أيقونة المهنة':c(r.prof_icon),'الكود':c(r.code)}))}
+const bcLast=(start,rep,now)=>{if(!start||start>now)return 0;const P=rep==='daily'?864e5:rep==='weekly'?6048e5:0;return P?start+Math.floor((now-start)/P)*P:start};
+async function bcRead(env,max){
+  const now=Date.now(),res=[];
+  (await all(env,'SELECT * FROM notifications')).forEach(r=>{
+    if(c(r.paused))return;const t=c(r.title,150);if(!t||!c(r.send_at))return;
+    const l=bcLast(cairoToMs(r.send_at),c(r.repeat),now);if(l)res.push({i:String(l),t,m:c(r.text,2000)});
+  });
+  res.sort((x,y)=>Number(y.i)-Number(x.i));return res.slice(0,max||10);
+}
+async function getAll(env){
+  const out={},vs={};
+  (await all(env,'SELECT business,stars,name,comment,approved FROM reviews ORDER BY rowid')).forEach(r=>{
+    const n=c(r.business),st=Number(r.stars),tx=c(r.comment);if(!n||!(st>=1&&st<=5))return;
+    const o=out[n]||(out[n]={sum:0,count:0,comments:[]});o.sum+=st;o.count++;
+    if(c(r.approved)==='نعم'&&tx)o.comments.push({name:c(r.name)||'زائر',stars:st,text:tx});
+  });
+  Object.keys(out).forEach(k=>{out[k].comments=out[k].comments.slice(-10).reverse()});
+  (await all(env,'SELECT business,cnt FROM views')).forEach(r=>{if(c(r.business)&&r.cnt>0)vs[r.business]=r.cnt});
+  const ups=(await all(env,'SELECT * FROM updates ORDER BY rowid')).filter(r=>c(r.version)).map(r=>({v:c(r.version),d:c(r.date).slice(0,10),n:c(r.notes),u:c(r.url),f:c(r.forced)==='نعم'})).slice(-30);
+  out.__views=vs;out.__upd=ups;out.__cats=await catsRead(env);out.__bc=await bcRead(env,10);out.__cfg=await cfgRead(env);
+  return out;
+}
+async function sheetCsv(env){
+  const cols=TABLES.businesses.cols,rows=await all(env,'SELECT rowid AS _id,* FROM businesses ORDER BY rowid');
+  const H=['الاسم','القسم','العنوان','الهاتف 1','التفاصيل','الصورة','الهاتف 2','مواعيد العمل','القسم الفرعي','المهنة','الهاتف 3','الهاتف 4','الهاتف 5','موثق','الحالة','الموقع','صور إضافية','كود الجهة','رقم الجهة','تصنيف الهاتف 1','تصنيف الهاتف 2','تصنيف الهاتف 3','تصنيف الهاتف 4','تصنيف الهاتف 5'];
+  const K=['name','cat','address','phone1','details','img','phone2','hours','sub','prof','phone3','phone4','phone5','verified','status','location','imgs','code',null,'pl1','pl2','pl3','pl4','pl5'];
+  const ads=await all(env,'SELECT * FROM ads ORDER BY n'),ah=[],av=[];
+  ads.forEach(a=>{const n=a.n;if(!(n>=1&&n<=10)||!c(a.url))return;
+    [['إعلان',a.url],['رابط إعلان',a.link],['نوع إعلان',a.type],['ابعاد إعلان',a.dims],['بداية إعلان',a.start],['نهاية إعلان',a.end]].forEach(([h,v])=>{if(c(v)){ah.push(h+' '+n);av.push(c(v,2000))}})});
+  const lines=[[...H,...ah].map(csvCell).join(',')];
+  rows.forEach((r,i)=>{const v=K.map((k,j)=>k?r[k]:String(r._id));lines.push([...v,...(i===0?av:ah.map(()=>''))].map(csvCell).join(','))});
+  if(!rows.length)lines.push([...H.map(()=>''),...av].map(csvCell).join(','));
+  return lines.join('\n');
+}
+
+// ---------- الكتابة ----------
+async function adminPing(env,ctx,title,body){
+  if(!env.NTFY_TOPIC)return;
+  ctx.waitUntil(fetch('https://ntfy.sh/'+encodeURIComponent(env.NTFY_TOPIC),{method:'POST',headers:{Title:encodeURIComponent(title).slice(0,200)},body:String(body).slice(0,500)}).catch(()=>{}));
+}
+async function savePhoto(env,b64,origin){
+  try{b64=String(b64||'');if(!b64||b64.length>700000)return'';
+    const h=atob(b64.slice(0,8));if(h.charCodeAt(0)!==0xFF||h.charCodeAt(1)!==0xD8)return'';
+    const id=crypto.randomUUID().replace(/-/g,'');
+    await run(env,'INSERT INTO photos(id,ts,data) VALUES(?,?,?)',id,Date.now(),b64);
+    return origin+'/photo/'+id;
+  }catch(e){return''}
+}
+async function inbox(env,d){
+  if(!validUid(d.uid))return{err:'bad uid'};
+  const k=await hid(d.uid);
+  const items=(await all(env,'SELECT * FROM feedback WHERE uid=? ORDER BY rowid DESC LIMIT 50',k)).map(r=>({k:c(r.kind),t:fmt(r.ts),m:c(r.message,500),r:c(r.reply),rt:fmt(r.reply_ts)}));
+  return{ok:1,items};
+}
+async function notifyInfo(env,d){
+  const o={ok:1,r:0,v:'',n:'',b:[]},ib=await inbox(env,d);
+  if(ib&&ib.items)ib.items.forEach(m=>{if(m.r&&(m.k==='اقتراح'||m.k==='شكوى'))o.r++});
+  (await all(env,'SELECT version,notes FROM updates')).forEach(r=>{const v=c(r.version);if(v&&(!o.v||vc(v,o.v)>0)){o.v=v;o.n=c(r.notes,120)}});
+  try{o.b=await bcRead(env,5)}catch(e){}
+  return o;
+}
+async function prefsGet(env,d){
+  if(!validUid(d.uid))return{err:'bad uid'};
+  const k=await hid(d.uid),r=await one(env,'SELECT * FROM prefs WHERE uid=?',k);
+  if(!r)return{ok:1,found:false};
+  try{if(Date.now()-(r.last_seen||0)>3600000)await run(env,'UPDATE prefs SET last_seen=?,installed=? WHERE uid=?',Date.now(),r.installed||r.updated||Date.now(),k)}catch(e){}
+  let favs=[];try{favs=JSON.parse(r.favs||'[]')}catch(e){}
+  return{ok:1,found:true,t:Number(r.t)||0,prefs:{theme:c(r.theme),fs:Number(r.fs),sort:c(r.sort)},favs};
+}
+async function prefsSet(env,d){
+  if(!validUid(d.uid))return'error: bad uid';
+  const k=await hid(d.uid),P=d.prefs||{};
+  const th=['system','light','dark'].includes(P.theme)?P.theme:'system';
+  let fz=Math.round(Number(P.fs));if(!(fz>=0&&fz<=4))fz=2;
+  const so=['def','shuf','rand','verf','fav','name','views','rating'].includes(P.sort)?P.sort:'def';
+  const fv=(Array.isArray(d.favs)?d.favs:[]).slice(0,100).map(x=>String(x).slice(0,100)).filter(Boolean);
+  const now=Date.now();
+  await run(env,`INSERT INTO prefs(uid,updated,theme,fs,sort,favs,t,installed,last_seen) VALUES(?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(uid) DO UPDATE SET updated=excluded.updated,theme=excluded.theme,fs=excluded.fs,sort=excluded.sort,favs=excluded.favs,t=excluded.t`,k,now,th,fz,so,JSON.stringify(fv),Number(d.t)||now,now,now);
+  return'';
+}
+async function post(env,req,ctx){
+  let raw=await req.text(),d,t;
+  if(raw.length>6e6)return T('error: too large',413);
+  try{d=JSON.parse(raw);t=d.type}catch(x){return T('error: bad json')}
+  const origin=new URL(req.url).origin;
+  try{
+    if(t==='inbox')return J(await inbox(env,d));
+    if(t==='notify')return J(await notifyInfo(env,d));
+    if(t==='prefs_get')return J(await prefsGet(env,d));
+    if(t==='prefs_del'){if(!validUid(d.uid))return J({ok:0});await run(env,'DELETE FROM prefs WHERE uid=?',await hid(d.uid));return J({ok:1})}
+    const D=day();
+    if(t==='search'){const s=nz(c(d.q,60));if(s.length<2)return T('error: bad search');const n=Math.max(0,Math.min(9999,Math.round(Number(d.n))||0));
+      await run(env,`INSERT INTO searches(q,cnt,noresult,last_n,last_ts) VALUES(?,1,?,?,?) ON CONFLICT(q) DO UPDATE SET cnt=cnt+1,noresult=noresult+excluded.noresult,last_n=excluded.last_n,last_ts=excluded.last_ts`,s,n?0:1,n,Date.now());return T('ok')}
+    if(t==='ping'){const v=c(d.v,12);if(!/^[0-9][0-9.]{0,11}$/.test(v))return T('error: bad version');
+      const id=String(d.dv||'').length>=8?'d'+await hid(d.dv):String(d.uid||'').length>=8?'u'+await hid(d.uid):'';if(!id)return T('error: bad id');const now=Date.now();
+      await run(env,`INSERT INTO devices(id,ver,first,last) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET ver=excluded.ver,last=excluded.last`,id,v,now,now);return T('ok')}
+    if(t==='ad'){const n=Math.round(Number(d.n));if(!(n>=1&&n<=10))return T('error: bad ad');if(d.act!=='v'&&d.act!=='c')return T('error: bad act');
+      await bump(env,'ad_stats',{day:D,n},d.act==='v'?{views:1,clicks:0}:{views:0,clicks:1});return T('ok')}
+    if(t==='tap'){const nm=c(d.n,100),k=String(d.k||'');if(!nm)return T('error: bad name');if(!'cwms'.includes(k)||k.length!==1)return T('error: bad kind');
+      await bump(env,'taps',{day:D,name:nm},{c:k==='c'?1:0,w:k==='w'?1:0,m:k==='m'?1:0,s:k==='s'?1:0});return T('ok')}
+    if(t==='linkopen'){const k=c(d.k,60);if(!k)return T('error: bad key');const ty=['id','sec','link'].includes(d.t)?d.t:'link';
+      await bump(env,'link_opens',{day:D,k,type:ty},{cnt:1});return T('ok')}
+    if(t==='session'){const nw=Number(d.nw)?1:0;let h=Math.round(Number(d.h));if(!(h>=0&&h<=23))h=Number(fmt(Date.now()).slice(11,13));
+      let dw=Math.round(Number(d.dw));if(!(dw>=0&&dw<=6))dw=(new Date().getUTCDay()+1)%7;const mn=Math.max(0,Math.min(600,Math.round(Number(d.min))||0));
+      await bump(env,'sessions',{day:D,hour:h},{nw,ret:1-nw,mins:mn});await run(env,'UPDATE sessions SET dow=? WHERE day=? AND hour=?',dw,D,h);return T('ok')}
+    if(t==='cat'){const ct=c(d.c,60);if(!ct)return T('error: bad cat');await bump(env,'cat_views',{day:D,cat:ct},{cnt:1});return T('ok')}
+    if(t==='onb'){if(d.r!=='done'&&d.r!=='skip')return T('error: bad onb');await bump(env,'onboarding',{day:D},{done:d.r==='done'?1:0,skip:d.r==='skip'?1:0});return T('ok')}
+    if(t==='notif'){const id=c(d.i,40);if(!id)return T('error: bad id');await bump(env,'notif_opens',{day:D,nid:id},{cnt:1});await run(env,'UPDATE notif_opens SET title=? WHERE day=? AND nid=?',c(d.t,80),D,id);return T('ok')}
+    if(t==='prefs_set'){const e=await prefsSet(env,d);return e?T(e):J({ok:1})}
+    if(t==='review'||t==='delete_review'){
+      const key=await hid(d.uid),dv=String(d.dv||'').length>=8?await hid(d.dv):'',biz=c(d.business,100);
+      let old=null;
+      if(biz&&(key||dv))old=await one(env,"SELECT rowid AS _id,* FROM reviews WHERE business=?1 AND ((?2<>'' AND uid=?2) OR (?3<>'' AND dev=?3))",biz,key,dv);
+      if(t==='delete_review'){if(old)await run(env,'DELETE FROM reviews WHERE rowid=?',old._id);return T('ok')}
+      const st=Math.round(Number(d.stars));if(!(st>=1&&st<=5)||!d.business)return T('error: bad review');
+      const nm=c(d.name,30),cm=c(d.comment,200),ap=(!old||c(old.comment)!==cm)?'':c(old.approved);
+      if(old)await run(env,'UPDATE reviews SET ts=?,stars=?,name=?,comment=?,approved=?,uid=?,dev=? WHERE rowid=?',Date.now(),st,nm,cm,ap,key||old.uid,dv||old.dev,old._id);
+      else await run(env,'INSERT INTO reviews(ts,business,stars,name,comment,approved,uid,dev) VALUES(?,?,?,?,?,?,?,?)',Date.now(),biz,st,nm,cm,'',key,dv);
+      await adminPing(env,ctx,'صراوة: '+(old?'تعديل تعليق/تقييم':'تعليق/تقييم جديد'),biz+' • '+st+'★'+(nm?' • '+nm:'')+(cm?' • '+cm:''));
+      return T('ok');
+    }
+    if(t==='view'){const b=c(d.business,100);if(!b)return T('error: bad view');await bump(env,'views',{business:b},{cnt:1});return T('ok')}
+    if(t==='report'){
+      await run(env,'INSERT INTO reports(ts,business,reason,note,uid) VALUES(?,?,?,?,?)',Date.now(),c(d.business,100),c(d.reason,60),c(d.note,200),await hid(d.uid));
+      await adminPing(env,ctx,'صراوة: بلاغ جديد',c(d.business,100)+' • '+c(d.reason,60)+(d.note?' • '+c(d.note,200):''));return T('ok')}
+    if(t==='feedback'){
+      const cid=c(d.cid,40);
+      if(cid&&await one(env,'SELECT 1 AS x FROM feedback WHERE cid=?',cid))return T('ok');
+      await run(env,'INSERT INTO feedback(ts,kind,name,phone,message,uid,cid) VALUES(?,?,?,?,?,?,?)',Date.now(),c(d.kind,20),c(d.name,40),c(d.phone,30),c(d.message,500),await hid(d.uid),cid);
+      await adminPing(env,ctx,'صراوة: رسالة جديدة ('+(c(d.kind,20)||'اقتراح')+')',(c(d.name,40)?c(d.name,40)+' • ':'')+c(d.message,500));return T('ok')}
+    // أي نوع آخر = طلب إضافة نشاط
+    if(!c(d.business))return T('error: bad request');
+    const photo=d.photo?await savePhoto(env,d.photo,origin):'',ex=[];
+    for(const p of (Array.isArray(d.photos)?d.photos:[]).slice(0,5)){const u=await savePhoto(env,p,origin);if(u)ex.push(u)}
+    await run(env,`INSERT INTO requests(ts,name,category,sub,prof,address,phone1,phone2,phone3,phone4,phone5,pl1,pl2,pl3,pl4,pl5,details,photo,imgs,hours,location,status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'')`,
+      Date.now(),c(d.business),c(d.category),c(d.sub),c(d.profession),c(d.address),c(d.phone),c(d.phone2),c(d.phone3),c(d.phone4),c(d.phone5),c(d.phonel,20),c(d.phone2l,20),c(d.phone3l,20),c(d.phone4l,20),c(d.phone5l,20),c(d.details,1000),photo,ex.join('|'),c(d.hours),c(d.location,200));
+    await adminPing(env,ctx,'صراوة: طلب جديد',c(d.business)+' • '+c(d.category)+(d.phone?' • '+c(d.phone):''));
+    return T('ok');
+  }catch(err){return T('error: '+err.message)}
+}
+
+// ---------- لوحة الإدارة ----------
+const eq=(a,b)=>{a=String(a);b=String(b);if(a.length!==b.length)return false;let r=0;for(let i=0;i<a.length;i++)r|=a.charCodeAt(i)^b.charCodeAt(i);return r===0};
+// ---------- استيراد صفوف (يستخدمه زر CSV والمزامنة من الشيت) ----------
+function mapHeaders(tb,hs){const cols=ctOf(tb),map={};
+  cols.forEach(([k,ar])=>{const cand=[ar,k,...(tb==='businesses'||tb==='requests'?(ALIAS[k]||[]):[])].map(nz);const h=hs.find(x=>cand.includes(nz(x)));if(h)map[k]=h});
+  return map}
+async function importRows(env,tb,rows,o){
+  o=o||{};const cols=ctOf(tb),isB=tb==='businesses',isC=tb==='categories',st=[];
+  if(!rows.length){if(o.replace)await run(env,`DELETE FROM ${tb}`);return{n:0,mapped:{}}}
+  const hs=Object.keys(rows[0]),map=mapHeaders(tb,hs);
+  const usedCodes=new Set((isB||isC)?(await all(env,`SELECT code FROM ${tb}`)).map(r=>r.code):[]);
+  // الحفاظ على أكواد الجهات/الأقسام القديمة عند الاستبدال (عشان الروابط والإحصاءات ما تتكسرش)
+  let prev=null;const taken=new Set();
+  const keyOf=g=>isB?nz(g('name'))+'|'+nz(g('address')):nz(g('sec'))+'|'+nz(g('sub'))+'|'+nz(g('prof'));
+  if(o.replace&&(isB||isC)){prev=new Map();
+    (await all(env,isB?'SELECT code,name,address FROM businesses':'SELECT code,sec,sub,prof FROM categories')).forEach(r=>{if(r.code){const k=keyOf(x=>r[x]);if(!prev.has(k))prev.set(k,r.code)}})}
+  const ts=cols.filter(x=>x[2]==='t').map(x=>x[0]),ik=Object.keys(map);
+  if((isB||isC)&&!ik.includes('code'))ik.push('code');
+  for(const r of rows){
+    const v=ik.map(k=>{const ty=cols.find(x=>x[0]===k)[2],x=map[k]?r[map[k]]:'';return ty==='i'||ty==='t'?(Number(x)||0):String(x==null?'':x).trim()});
+    if(!v.some(x=>x!==''&&x!==0))continue;
+    if(isB||isC){const ci=ik.indexOf('code');let cd=String(v[ci]||'').trim();
+      if((!cd||taken.has(cd))&&prev){const pc=prev.get(keyOf(x=>map[x]?r[map[x]]:''));if(pc&&!taken.has(pc))cd=pc}
+      if(!cd||taken.has(cd)){do{cd=genCode()}while(usedCodes.has(cd)||taken.has(cd))}
+      taken.add(cd);usedCodes.add(cd);v[ci]=cd}
+    const cs=[...ik,...ts];
+    st.push(env.DB.prepare(`INSERT INTO ${tb}(${cs.join(',')}) VALUES(${cs.map(()=>'?').join(',')})`).bind(...v,...ts.map(()=>Date.now())));
+  }
+    // أعمدة الإعلانات القديمة (إعلان 1 ... نهاية إعلان 10) داخل شيت الأنشطة
+    if(tb==='businesses'&&o.first){const A={};hs.forEach(h=>{const m=nz(h).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).match(/^(رابط |لينك |نوع |ابعاد |مقاس |بدايه |نهايه )?اعلان\s*(\d{1,2})$/);if(m){const n=+m[2],v=rows.map(r=>String(r[h]||'').trim()).find(Boolean);if(v&&n>=1&&n<=10){A[n]=A[n]||{};A[n][{'':'url','رابط ':'link','لينك ':'link','نوع ':'type','ابعاد ':'dims','مقاس ':'dims','بدايه ':'start','نهايه ':'end'}[m[1]||'']]=v}}});
+      if(o.replaceAds&&Object.values(A).some(a=>a.url))st.push(env.DB.prepare('DELETE FROM ads'));
+      for(const [n,a] of Object.entries(A)){if(!a.url)continue;let u=a.url,l=a.link||'';const i=u.indexOf('|');if(i>0){l=l||u.slice(i+1).trim();u=u.slice(0,i).trim()}
+        st.push(env.DB.prepare('INSERT INTO ads(n,url,link,type,dims,start,end) VALUES(?,?,?,?,?,?,?)').bind(+n,u,l,a.type||'',a.dims||'',a.start||'',a.end||''))}}
+  if(o.replace)st.unshift(env.DB.prepare(`DELETE FROM ${tb}`));
+  const ch=o.chunk||50;
+  for(let i=0;i<st.length;i+=ch)await env.DB.batch(st.slice(i,i+ch));
+  return{n:st.length,mapped:map}
+}
+
+// ---------- مزامنة الشيت ← D1 (يدوي من لوحة التحكم + تلقائي كل 24 ساعة) ----------
+const SYNC_TABLES=['businesses','categories','settings','updates','notifications'];
+const SYNC_KEY={businesses:'name',categories:'sec',settings:'key',updates:'version',notifications:'title'};
+function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFEFF/,'');
+  for(let i=0;i<t.length;i++){const ch=t[i];
+    if(q){if(ch==='"'){if(t[i+1]==='"'){c+='"';i++}else q=false}else c+=ch}
+    else if(ch==='"')q=true;else if(ch===','){r.push(c);c=''}
+    else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';o.push(r);r=[]}
+    else c+=ch}
+  if(c||r.length){r.push(c);o.push(r)}return o}
+async function fetchTab(env,tb){
+  const id=String(env.SHEET_ID||'').trim();
+  if(!id)throw new Error('SHEET_ID غير مضبوط في wrangler.toml');
+  const gids={};String(env.SHEET_GIDS||'').split(',').forEach(s=>{const i=s.indexOf('=');if(i>0)gids[s.slice(0,i).trim()]=s.slice(i+1).trim()});
+  const label=TABLES[tb].label,base='https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id),tries=[];
+  if(gids[tb]!==undefined&&gids[tb]!=='')tries.push(base+'/export?format=csv&gid='+encodeURIComponent(gids[tb]));
+  else[...new Set([label,label.replace(/^ال/,'')])].forEach(n=>tries.push(base+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent(n)));
+  let last='التبويب غير موجود';
+  for(const u of tries){
+    let r,txt;
+    try{r=await fetch(u,{redirect:'follow',cf:{cacheTtl:0}});txt=await r.text()}catch(e){last='تعذر الاتصال بجوجل';continue}
+    if(!r.ok||/^\s*<(!doctype|html)/i.test(txt)){last='جوجل رفض الطلب ('+r.status+') — تأكد إن الشيت مشارك «أي شخص معه الرابط: مشاهد»';continue}
+    const a=csvParse(txt),H=(a[0]||[]).map(x=>String(x).trim());
+    const map=mapHeaders(tb,H);
+    if(!map[SYNC_KEY[tb]]){last='ما لقيتش عمود «'+((ctOf(tb).find(x=>x[0]===SYNC_KEY[tb])||[])[1]||SYNC_KEY[tb])+'» في التبويب';continue}
+    if(tb!=='businesses'&&mapHeaders('businesses',H).phone1){last='التبويب ده شكله تبويب الأنشطة (اسم التبويب غلط أو مش موجود)';continue}
+    return a.slice(1).filter(r=>r.some(x=>x&&String(x).trim())).map(r=>Object.fromEntries(H.map((h,i)=>[h,r[i]==null?'':r[i]]).filter(([h])=>h)));
+  }
+  throw new Error(last)
+}
+async function syncSheet(env,who){
+  await ensure(env);
+  const rep=[];let ok=true;
+  for(const tb of SYNC_TABLES){
+    const label=TABLES[tb].label;
+    try{
+      const rows=await fetchTab(env,tb);
+      if(!rows.length){rep.push({t:tb,label,skip:'التبويب فاضي — اتجاهل (البيانات الحالية زي ما هي)'});continue}
+      await importRows(env,tb,rows,{replace:true,first:true,replaceAds:true,chunk:400});
+      rep.push({t:tb,label,rows:rows.length})
+    }catch(e){ok=false;rep.push({t:tb,label,err:String(e&&e.message||e).slice(0,200)})}
+  }
+  const res={ok,at:Date.now(),by:who,rep};
+  try{await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('last',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",res.at,JSON.stringify(res))}catch(e){}
+  return res
+}
+
+async function admin(env,req,url){
+  const tok=(req.headers.get('Authorization')||'').replace(/^Bearer\s+/i,'');
+  if(!env.ADMIN_TOKEN||!eq(tok,env.ADMIN_TOKEN))return J({error:'unauthorized'},401);
+  const p=url.pathname.replace(/^\/admin\/?/,''),tb=url.searchParams.get('t'),cols=ctOf(tb);
+  if(p==='schema')return J(Object.fromEntries(Object.entries(TABLES).map(([k,v])=>[k,{label:v.label,cols:v.cols}])));
+  if(p==='sync'&&req.method==='POST')return J(await syncSheet(env,'manual'));
+  if(p==='sync-status'){const r=await one(env,"SELECT data FROM sync_state WHERE id='last'");let d=null;try{d=r&&JSON.parse(r.data)}catch(e){}return J(d||{none:1})}
+  if(p==='seed-cats'){const n=(await one(env,'SELECT COUNT(*) AS n FROM categories')).n;if(n>0)return J({ok:0,msg:'الأقسام موجودة بالفعل'});
+    const used=new Set(),st=[],cd=()=>{let s;do{s=genCode()}while(used.has(s));used.add(s);return s};
+    const ins=(a,b,cc,d,e,f)=>env.DB.prepare('INSERT INTO categories(sec,sec_icon,sub,sub_icon,prof,prof_icon,code) VALUES(?,?,?,?,?,?,?)').bind(a,b,cc,d,e,f,cd());
+    DEF_CATS.forEach(([s,si,subs])=>{st.push(ins(s,si,'','','',''));(subs||[]).forEach(([sb,sbi,pr])=>{st.push(ins(s,si,sb,sbi,'',''));(pr||[]).forEach(x=>st.push(ins(s,si,sb,sbi,x,'')))})});
+    for(let i=0;i<st.length;i+=50)await env.DB.batch(st.slice(i,i+50));return J({ok:1,rows:st.length})}
+  if(!cols)return J({error:'bad table'},400);
+  const names=cols.map(x=>x[0]);
+  if(p==='rows'){const qq=url.searchParams.get('q')||'',lim=Math.min(500,parseInt(url.searchParams.get('limit'))||200),off=parseInt(url.searchParams.get('offset'))||0;
+    const w=qq?'WHERE '+names.map(n=>`CAST(${n} AS TEXT) LIKE ?`).join(' OR '):'';
+    const rows=await all(env,`SELECT rowid AS _id,* FROM ${tb} ${w} ORDER BY rowid DESC LIMIT ${lim} OFFSET ${off}`,...(qq?names.map(()=>'%'+qq+'%'):[]));
+    const total=(await one(env,`SELECT COUNT(*) AS n FROM ${tb}`)).n;return J({rows,total})}
+  if(p==='save'&&req.method==='POST'){
+    const b=await req.json(),data=b.data||{},id=b.id;
+    const set=names.filter(n=>n in data&&!(cols.find(x=>x[0]===n)[2]==='t'));
+    const val=n=>{const ty=(cols.find(x=>x[0]===n)||[])[2];return ty==='i'?(Number(data[n])||0):String(data[n]==null?'':data[n])};
+    if(tb==='businesses'&&!c(data.code)&&!id){set.includes('code')||set.push('code');data.code=genCode()}
+    if(tb==='feedback'&&id){const old=await one(env,'SELECT reply FROM feedback WHERE rowid=?',id);if(old&&c(data.reply)&&c(old.reply)!==c(data.reply)){await run(env,'UPDATE feedback SET reply_ts=? WHERE rowid=?',Date.now(),id)}}
+    if(id)await run(env,`UPDATE ${tb} SET ${set.map(n=>n+'=?').join(',')} WHERE rowid=?`,...set.map(val),id);
+    else{const ts=cols.filter(x=>x[2]==='t').map(x=>x[0]);await run(env,`INSERT INTO ${tb}(${[...set,...ts].join(',')}) VALUES(${[...set,...ts].map(()=>'?').join(',')})`,...set.map(val),...ts.map(()=>Date.now()))}
+    return J({ok:1})}
+  if(p==='delete'&&req.method==='POST'){const b=await req.json();await run(env,`DELETE FROM ${tb} WHERE rowid=?`,b.id);return J({ok:1})}
+  if(p==='import'&&req.method==='POST'){
+    const b=await req.json(),r=await importRows(env,tb,b.rows||[],{replace:!!b.replace,first:!!b.first,replaceAds:false,chunk:50});
+    return J({ok:1,n:r.n,mapped:r.mapped})}
+  if(p==='approve'&&req.method==='POST'){
+    const b=await req.json(),r=await one(env,'SELECT * FROM requests WHERE rowid=?',b.id);if(!r)return J({error:'not found'},404);
+    await run(env,'INSERT INTO businesses(code,name,cat,sub,prof,address,phone1,phone2,phone3,phone4,phone5,pl1,pl2,pl3,pl4,pl5,details,img,imgs,hours,verified,status,location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      genCode(),r.name,r.category,r.sub,r.prof,r.address,r.phone1,r.phone2,r.phone3,r.phone4,r.phone5,r.pl1,r.pl2,r.pl3,r.pl4,r.pl5,r.details,r.photo,r.imgs,r.hours,'','',r.location);
+    await run(env,"UPDATE requests SET status='تم' WHERE rowid=?",b.id);return J({ok:1})}
+  return J({error:'not found'},404);
+}
+
+export default {
+  async scheduled(ev,env,ctx){
+    ctx.waitUntil((async()=>{const r=await syncSheet(env,'cron');
+      if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '))})());
+  },
+  async fetch(req,env,ctx){
+    if(req.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
+    const url=new URL(req.url);
+    try{
+      if(!env.DB)return T('error: D1 binding DB missing',500);
+      await ensure(env);
+      if(url.pathname.startsWith('/admin'))return await admin(env,req,url);
+      if(url.pathname.startsWith('/photo/')){
+        const r=await one(env,'SELECT data FROM photos WHERE id=?',url.pathname.slice(7));
+        if(!r)return new Response('not found',{status:404,headers:CORS});
+        const bin=Uint8Array.from(atob(r.data),ch=>ch.charCodeAt(0));
+        return new Response(bin,{headers:{...CORS,'Content-Type':'image/jpeg','Cache-Control':'public, max-age=31536000, immutable'}});
+      }
+      if(req.method==='POST')return await post(env,req,ctx);
+      if(url.pathname==='/sheet.csv')return new Response(await sheetCsv(env),{headers:{...CORS,'Content-Type':'text/csv; charset=utf-8','Cache-Control':'no-store'}});
+      const only=url.searchParams.get('only');
+      if(only==='cfg')return J({__cfg:await cfgRead(env)});
+      if(only==='cats')return J({__cats:await catsRead(env)});
+      return J(await getAll(env));
+    }catch(err){return T('error: '+(err&&err.message||err),500)}
+  }
+};
