@@ -1,5 +1,6 @@
 import {TABLES,ALIAS} from './tables.js';
 import {DEF_CATS} from './defcats.js';
+import {handleGas,gensure,runBackup} from './gas.js';
 
 const TZ='Africa/Cairo',CODE_CH='abcdefghjkmnpqrstuvwxyz23456789';
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization','Access-Control-Max-Age':'86400'};
@@ -326,10 +327,14 @@ async function admin(env,req,url){
   return J({error:'not found'},404);
 }
 
+// أدوات تُمرَّر لطبقة لوحة الإدارة (gas.js)
+const mkH=()=>({all,one,run,c,fmt,nz,cairoToMs,genCode,CORS,cfgRead});
+
 export default {
   async scheduled(ev,env,ctx){
     ctx.waitUntil((async()=>{const r=await syncSheet(env,'cron');
-      if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '))})());
+      if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '));
+      try{await runBackup(env,mkH(),'تلقائي','cron')}catch(e){await adminPing(env,ctx,'صراوة: فشل النسخ الاحتياطي',String(e&&e.message||e))}})());
   },
   async fetch(req,env,ctx){
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
@@ -339,13 +344,15 @@ export default {
     url.pathname=url.pathname.replace(/^\/api(?=\/|$)/,'')||'/';
     try{
       if(!env.DB)return T('error: D1 binding DB missing',500);
-      await ensure(env);
+      await ensure(env);await gensure(env);
+      if(url.pathname==='/gas')return await handleGas(env,req,mkH());
       if(url.pathname.startsWith('/admin'))return await admin(env,req,url);
       if(url.pathname.startsWith('/photo/')){
         const r=await one(env,'SELECT data FROM photos WHERE id=?',url.pathname.slice(7));
         if(!r)return new Response('not found',{status:404,headers:CORS});
-        const bin=Uint8Array.from(atob(r.data),ch=>ch.charCodeAt(0));
-        return new Response(bin,{headers:{...CORS,'Content-Type':'image/jpeg','Cache-Control':'public, max-age=31536000, immutable'}});
+        let pd=r.data,mime='image/jpeg';const bi=pd.indexOf('|');if(bi>0&&bi<30){mime=pd.slice(0,bi);pd=pd.slice(bi+1)}
+        const bin=Uint8Array.from(atob(pd),ch=>ch.charCodeAt(0));
+        return new Response(bin,{headers:{...CORS,'Content-Type':mime,'Cache-Control':'public, max-age=31536000, immutable'}});
       }
       if(req.method==='POST')return await post(env,req,ctx);
       if(url.pathname==='/sheet.csv')return new Response(await sheetCsv(env),{headers:{...CORS,'Content-Type':'text/csv; charset=utf-8','Cache-Control':'no-store'}});
