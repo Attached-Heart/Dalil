@@ -2379,4 +2379,8 @@ setTimeout(()=>{try{if(!FORM_URL||!(window.Android&&Android.appVersion))return;c
   });
   if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})});
 })();
-</script></body></html>
+</script><script>/* فتح روابط المشاركة داخل الدليل: ?i=كود النشاط · ?s=كود القسم · ?n=رقم · ?b=اسم · ?c=قسم · ?p=صفحة */
+(function(){try{var q=new URLSearchParams(location.search),m=[["i","id"],["n","num"],["b","biz"],["s","sec"],["c","cat"],["p","page"]],u="";
+for(var k=0;k<m.length;k++){var v=(q.get(m[k][0])||"").trim();if(v){u="app://"+m[k][1]+"/"+encodeURIComponent(v);break}}
+if(!u)return;history.replaceState(null,"",location.pathname);setTimeout(function(){try{openAppLink(u)}catch(e){}},800)}catch(e){}})();</script>
+</body></html>
