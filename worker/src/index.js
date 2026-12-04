@@ -1,6 +1,6 @@
 import {TABLES,ALIAS} from './tables.js';
 import {DEF_CATS} from './defcats.js';
-import {handleGas,gensure,runBackup} from './gas.js';
+import {handleGas,gensure,runBackup,authToken} from './gas.js';
 
 const TZ='Africa/Cairo',CODE_CH='abcdefghjkmnpqrstuvwxyz23456789';
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Methods':'GET,POST,OPTIONS','Access-Control-Allow-Headers':'Content-Type,Authorization','Access-Control-Max-Age':'86400'};
@@ -284,15 +284,18 @@ async function syncSheet(env,who){
 
 async function admin(env,req,url){
   const tok=(req.headers.get('Authorization')||'').replace(/^Bearer\s+/i,'');
-  if(!env.ADMIN_TOKEN||!eq(tok,env.ADMIN_TOKEN))return J({error:'unauthorized'},401);
+  // يقبل مفتاح الإدارة (اللوحة البسيطة) أو جلسة مشرف بصلاحية «المالك» (اللوحة الموحدة)
+  let okTok=!!env.ADMIN_TOKEN&&eq(tok,env.ADMIN_TOKEN);
+  if(!okTok){const me=await authToken(env,mkH(),tok);okTok=!!(me&&me.r==='owner')}
+  if(!okTok)return J({error:'unauthorized'},401);
   const p=url.pathname.replace(/^\/admin\/?/,''),tb=url.searchParams.get('t'),cols=ctOf(tb);
   if(p==='schema')return J(Object.fromEntries(Object.entries(TABLES).map(([k,v])=>[k,{label:v.label,cols:v.cols}])));
   if(p==='sync'&&req.method==='POST')return J(await syncSheet(env,'manual'));
   if(p==='sync-status'){const r=await one(env,"SELECT data FROM sync_state WHERE id='last'");let d=null;try{d=r&&JSON.parse(r.data)}catch(e){}return J(d||{none:1})}
   if(p==='stats'){const n=async q=>((await one(env,q))||{}).n||0;
-    return J({businesses:await n('SELECT COUNT(*) n FROM businesses'),req:await n("SELECT COUNT(*) n FROM requests WHERE COALESCE(status,'')!='تم'"),
-      rev:await n("SELECT COUNT(*) n FROM reviews WHERE COALESCE(approved,'')!='نعم'"),rep:await n('SELECT COUNT(*) n FROM reports'),
-      fb:await n("SELECT COUNT(*) n FROM feedback WHERE COALESCE(reply,'')=''"),views:await n('SELECT COALESCE(SUM(cnt),0) n FROM views'),devices:await n('SELECT COUNT(*) n FROM devices'),
+    return J({businesses:await n('SELECT COUNT(*) n FROM businesses'),req:await n("SELECT COUNT(*) n FROM requests WHERE COALESCE(status,'') NOT IN ('تم','تمت الموافقة','مرفوض')"),
+      rev:await n("SELECT COUNT(*) n FROM reviews WHERE COALESCE(approved,'')!='نعم'"),rep:await n("SELECT COUNT(*) n FROM reports WHERE COALESCE(status,'')!='تمت'"),
+      fb:await n("SELECT COUNT(*) n FROM feedback WHERE COALESCE(status,'')='' AND COALESCE(reply,'')=''"),views:await n('SELECT COALESCE(SUM(cnt),0) n FROM views'),devices:await n('SELECT COUNT(*) n FROM devices'),
       top:await all(env,'SELECT business,cnt FROM views ORDER BY cnt DESC LIMIT 5'),search:await all(env,'SELECT q,cnt,noresult FROM searches ORDER BY cnt DESC LIMIT 5'),
       sess:await all(env,'SELECT day,SUM(nw) nw,SUM(ret) ret FROM sessions GROUP BY day ORDER BY day DESC LIMIT 7')})}
   if(p==='seed-cats'){const n=(await one(env,'SELECT COUNT(*) AS n FROM categories')).n;if(n>0)return J({ok:0,msg:'الأقسام موجودة بالفعل'});
@@ -323,7 +326,7 @@ async function admin(env,req,url){
     const b=await req.json(),r=await one(env,'SELECT * FROM requests WHERE rowid=?',b.id);if(!r)return J({error:'not found'},404);
     await run(env,'INSERT INTO businesses(code,name,cat,sub,prof,address,phone1,phone2,phone3,phone4,phone5,pl1,pl2,pl3,pl4,pl5,details,img,imgs,hours,verified,status,location) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
       genCode(),r.name,r.category,r.sub,r.prof,r.address,r.phone1,r.phone2,r.phone3,r.phone4,r.phone5,r.pl1,r.pl2,r.pl3,r.pl4,r.pl5,r.details,r.photo,r.imgs,r.hours,'','',r.location);
-    await run(env,"UPDATE requests SET status='تم' WHERE rowid=?",b.id);return J({ok:1})}
+    await run(env,"UPDATE requests SET status='تمت الموافقة' WHERE rowid=?",b.id);return J({ok:1})}
   return J({error:'not found'},404);
 }
 
@@ -332,7 +335,10 @@ const mkH=()=>({all,one,run,c,fmt,nz,cairoToMs,genCode,CORS,cfgRead});
 
 export default {
   async scheduled(ev,env,ctx){
-    ctx.waitUntil((async()=>{const r=await syncSheet(env,'cron');
+    ctx.waitUntil((async()=>{
+      // المزامنة الليلية تقدر توقفها من لوحة الإدارة (أدوات متقدمة ← المزامنة) لو بتعدّل من اللوحة مباشرة
+      const af=await one(env,"SELECT data FROM sync_state WHERE id='autosync'").catch(()=>null);
+      const r=(af&&af.data==='off')?{ok:true,rep:[]}:await syncSheet(env,'cron');
       if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '));
       try{await runBackup(env,mkH(),'تلقائي','cron')}catch(e){await adminPing(env,ctx,'صراوة: فشل النسخ الاحتياطي',String(e&&e.message||e))}})());
   },

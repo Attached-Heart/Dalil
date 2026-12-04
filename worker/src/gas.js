@@ -11,7 +11,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
 const MIN={all:1,stats:1,upload:1,chpass:1,save:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
   adSet:2,bcSet:2,bcDel:2,updSet:2,updDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
-  adminSet:3,adminDel:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
+  adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
 const ACT={save:'حفظ اسم',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
   adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',updSet:'إصدار',updDel:'حذف إصدار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
   adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
@@ -50,9 +50,11 @@ async function auth(env,H,tk){
     return {u:r.u,n:r.n,r:r.r};
   }catch(e){return null}
 }
+export const authToken=(env,H,tk)=>auth(env,H,tk);
 async function login(env,H,b){
   if(!env.ADMIN_TOKEN)return {err:'ADMIN_TOKEN غير مضبوط في الـ Worker (wrangler secret put ADMIN_TOKEN)'};
-  const u=String(b.u||'').trim().toLowerCase(),p=String(b.p||'');
+  let u=String(b.u||'').trim().toLowerCase();const p=String(b.p||'');
+  if(!u&&env.ADMIN_TOKEN&&teq(p,env.ADMIN_TOKEN))u='owner'; // مفتاح الإدارة وحده = دخول المالك
   if(!/^[a-z0-9_.-]{3,30}$/.test(u)||!p){await sleep(400);return {err:'اسم المستخدم أو كلمة السر غير صحيحة'}}
   let r=await H.one(env,'SELECT * FROM admins WHERE u=?',u);
   const cnt=(await H.one(env,'SELECT COUNT(*) AS n FROM admins')).n;
@@ -233,6 +235,8 @@ export async function handleGas(env,req,H){
       case 'stats':return J(await buildStats(env,H));
       case 'notifyKey':return J({key:''});
       case 'sumNow':case 'sumTrigger':case 'bkTrigger':return J({ok:1});
+      case 'syncGet':{const r=await one(env,"SELECT data FROM sync_state WHERE id='autosync'");return J({auto:!(r&&r.data==='off')})}
+      case 'syncAuto':await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('autosync',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",Date.now(),b.on?'on':'off');await logA(env,H,me,'المزامنة التلقائية',b.on?'تشغيل':'إيقاف');return J({auto:!!b.on});
       case 'log':return J({log:(await all(env,'SELECT ts,u,a,x FROM admin_log ORDER BY ts DESC LIMIT 100')).map(r=>({u:r.u,a:r.a,x:r.x,t:fmt(r.ts)}))});
       case 'upload':{
         const mime=String(b.mime||''),data=String(b.data||'');
