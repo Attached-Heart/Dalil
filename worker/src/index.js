@@ -288,6 +288,12 @@ async function admin(env,req,url){
   if(p==='schema')return J(Object.fromEntries(Object.entries(TABLES).map(([k,v])=>[k,{label:v.label,cols:v.cols}])));
   if(p==='sync'&&req.method==='POST')return J(await syncSheet(env,'manual'));
   if(p==='sync-status'){const r=await one(env,"SELECT data FROM sync_state WHERE id='last'");let d=null;try{d=r&&JSON.parse(r.data)}catch(e){}return J(d||{none:1})}
+  if(p==='stats'){const n=async q=>((await one(env,q))||{}).n||0;
+    return J({businesses:await n('SELECT COUNT(*) n FROM businesses'),req:await n("SELECT COUNT(*) n FROM requests WHERE COALESCE(status,'')!='تم'"),
+      rev:await n("SELECT COUNT(*) n FROM reviews WHERE COALESCE(approved,'')!='نعم'"),rep:await n('SELECT COUNT(*) n FROM reports'),
+      fb:await n("SELECT COUNT(*) n FROM feedback WHERE COALESCE(reply,'')=''"),views:await n('SELECT COALESCE(SUM(cnt),0) n FROM views'),devices:await n('SELECT COUNT(*) n FROM devices'),
+      top:await all(env,'SELECT business,cnt FROM views ORDER BY cnt DESC LIMIT 5'),search:await all(env,'SELECT q,cnt,noresult FROM searches ORDER BY cnt DESC LIMIT 5'),
+      sess:await all(env,'SELECT day,SUM(nw) nw,SUM(ret) ret FROM sessions GROUP BY day ORDER BY day DESC LIMIT 7')})}
   if(p==='seed-cats'){const n=(await one(env,'SELECT COUNT(*) AS n FROM categories')).n;if(n>0)return J({ok:0,msg:'الأقسام موجودة بالفعل'});
     const used=new Set(),st=[],cd=()=>{let s;do{s=genCode()}while(used.has(s));used.add(s);return s};
     const ins=(a,b,cc,d,e,f)=>env.DB.prepare('INSERT INTO categories(sec,sec_icon,sub,sub_icon,prof,prof_icon,code) VALUES(?,?,?,?,?,?,?)').bind(a,b,cc,d,e,f,cd());
