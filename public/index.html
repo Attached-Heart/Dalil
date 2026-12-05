@@ -2349,16 +2349,59 @@ setTimeout(()=>{try{if(!FORM_URL||!(window.Android&&Android.appVersion))return;c
   var b=document.getElementById("installBtn"),dp=null;
   var sa=matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
   if(window.Android||sa||!b)return;
-  var ios=/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
-  if(ios){b.hidden=false}
+  var ua=navigator.userAgent||"";
+  var ios=/iphone|ipad|ipod/i.test(ua)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+  var android=/android/i.test(ua);
+  /* متصفح داخلي (فيسبوك / فيسبوك لايت / ماسنجر / انستجرام / تيك توك / WebView ...) */
+  var inApp=/FBAN|FBAV|FB_IAB|FBIOS|FB4A|FBLC|Instagram|Messenger|musical_ly|TikTok|Snapchat|Line\/|MicroMessenger|Twitter/i.test(ua)||(android&&/;\s?wv\)/i.test(ua));
+  /* الزر يظهر دائمًا في كل المتصفحات */
+  b.hidden=false;
   addEventListener("beforeinstallprompt",function(e){e.preventDefault();dp=e;b.hidden=false});
   addEventListener("appinstalled",function(){b.hidden=true;dp=null});
+  var iosM=ua.match(/OS (\d+)[_.](\d+)/i),iosV=iosM?(+iosM[1])+(+iosM[2])/100:99;
+  var iosSafari=ios&&!/CriOS|FxiOS|EdgiOS|OPiOS|GSA\/|DuckDuckGo/i.test(ua);
+  var iosSteps='1) اضغط زر المشاركة ⬆️ (أسفل الشاشة في الآيفون، وأعلاها في الآيباد). في iOS 26 قد يكون داخل قائمة ••• أولًا<br>'
+    +'2) مرّر لأسفل في القائمة واختر «إضافة إلى الشاشة الرئيسية» (لو مش ظاهرة اضغط «تعديل الإجراءات» وأضِفها)<br>'
+    +'3) لو ظهر خيار «فتح كتطبيق ويب» فعّله، ثم اضغط «إضافة»';
+  function copyLink(btn){
+    var u=location.origin+location.pathname,done=function(){btn.textContent="✓ تم نسخ الرابط"};
+    try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(u).then(done,fb);return}}catch(e){}
+    fb();
+    function fb(){try{var t=document.createElement("textarea");t.value=u;t.style.cssText="position:fixed;opacity:0";document.body.appendChild(t);t.select();document.execCommand("copy");t.remove();done()}catch(e){prompt("انسخ الرابط وافتحه في المتصفح:",u)}}
+  }
+  function sheet(html,withCopy,chromeLink){
+    var o=document.createElement("div");o.className="ios-help";
+    o.innerHTML="<div>"+html+(chromeLink?'<a href="'+chromeLink+'" style="display:block;margin-top:12px;padding:12px;border-radius:12px;background:#145a45;color:#fff;font-weight:800;text-align:center;text-decoration:none">فتح في Chrome</a>':"")+(withCopy?'<button type="button" data-copy="1">📋 نسخ رابط الدليل</button>':"")+'<button type="button" data-x="1" style="background:#e8efe9;color:#145a45">إغلاق</button></div>';
+    o.addEventListener("click",function(e){
+      var t=e.target;
+      if(t.getAttribute&&t.getAttribute("data-copy")){copyLink(t);return}
+      if(t===o||(t.getAttribute&&t.getAttribute("data-x")))o.remove();
+    });
+    document.body.appendChild(o);
+  }
   b.addEventListener("click",function(){
     if(dp){dp.prompt();dp.userChoice.finally(function(){dp=null;b.hidden=true});return}
-    var o=document.createElement("div");o.className="ios-help";
-    o.innerHTML='<div><b>تثبيت التطبيق على الآيفون</b><br>1) اضغط زر المشاركة ⬆️ في Safari<br>2) اختر «إضافة إلى الشاشة الرئيسية»<br>3) اضغط «إضافة»<button type="button">تمام</button></div>';
-    o.addEventListener("click",function(e){if(e.target===o||e.target.tagName==="BUTTON")o.remove()});
-    document.body.appendChild(o);
+    var base=location.host+location.pathname+location.search;
+    if(inApp){
+      if(android){
+        var intent="intent://"+base+"#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url="+encodeURIComponent(location.origin+location.pathname)+";end";
+        sheet('<b>التثبيت مش متاح من داخل فيسبوك</b><br>افتح الدليل في Chrome وبعدها اضغط «تثبيت التطبيق».<br><small>لو الزر ما اشتغلش: اضغط ⋮ أعلى الصفحة واختر «فتح في المتصفح»، أو انسخ الرابط وافتحه في Chrome.</small>',true,intent);
+      }else if(ios){
+        sheet('<b>التثبيت مش متاح من داخل التطبيق</b><br>افتح الدليل في Safari أولًا:<br>اضغط ••• (أو أيقونة البوصلة 🧭 أسفل الصفحة) ثم «فتح في Safari» أو «فتح في المتصفح».<br>لو ما ظهرتش: انسخ الرابط والصقه في Safari.<br><br><b>بعدها للتثبيت:</b><br>'+iosSteps,true);
+      }else{
+        sheet('<b>افتح الدليل في متصفح الجهاز</b><br>انسخ الرابط وافتحه في Chrome أو متصفحك العادي، وبعدها ثبّت التطبيق.',true);
+      }
+      return;
+    }
+    if(ios){
+      if(!iosSafari&&iosV<16.4){
+        sheet('<b>افتح الدليل في Safari</b><br>الإصدار عندك بيدعم التثبيت من Safari فقط. انسخ الرابط وافتحه في Safari، وبعدها:<br>'+iosSteps,true);
+      }else{
+        sheet('<b>تثبيت التطبيق على الآيفون / الآيباد</b><br>'+iosSteps+(iosSafari?'':'<br><small>لو الخيار مش موجود في متصفحك، افتح الدليل في Safari.</small>'),false);
+      }
+      return;
+    }
+    sheet('<b>تثبيت التطبيق</b><br>من قائمة المتصفح (⋮ أو ☰) اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».<br><small>لو الخيار مش ظاهر، افتح الدليل في Chrome.</small>');
   });
   if("serviceWorker" in navigator)addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})});
 })();
