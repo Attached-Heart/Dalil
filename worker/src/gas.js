@@ -10,10 +10,10 @@ const teq=(a,b)=>{a=String(a);b=String(b);if(a.length!==b.length)return false;le
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
 const MIN={all:1,stats:1,upload:1,chpass:1,save:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
-  adSet:2,bcSet:2,bcDel:2,updSet:2,updDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
+  adSet:2,bcSet:2,bcDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
   adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
 const ACT={save:'حفظ اسم',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
-  adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',updSet:'إصدار',updDel:'حذف إصدار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
+  adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
   adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
 
 // ---------- كلمات السر والجلسات ----------
@@ -80,7 +80,7 @@ async function logA(env,H,me,a,x){
 const bcWhen=(t0,rep,now)=>{const P=rep==='daily'?864e5:rep==='weekly'?6048e5:0;let last=0,next=0;if(t0){if(t0<=now){last=P?t0+Math.floor((now-t0)/P)*P:t0;next=P?last+P:0}else next=t0}return {last,next}};
 async function buildAll(env,H,me){
   const {all,c,fmt}=H,now=Date.now();
-  const [biz,req,rev,rep,fb,ads,noti,cats,upds,views,adm,ign]=await Promise.all([
+  const [biz,req,rev,rep,fb,ads,noti,cats,views,adm,ign]=await Promise.all([
     all(env,'SELECT rowid AS _id,* FROM businesses ORDER BY rowid'),
     all(env,'SELECT rowid AS _id,* FROM requests ORDER BY rowid DESC LIMIT 300'),
     all(env,'SELECT rowid AS _id,* FROM reviews ORDER BY rowid DESC LIMIT 1500'),
@@ -89,12 +89,11 @@ async function buildAll(env,H,me){
     all(env,'SELECT * FROM ads ORDER BY n'),
     all(env,'SELECT rowid AS _id,* FROM notifications ORDER BY rowid DESC'),
     all(env,'SELECT * FROM categories ORDER BY rowid'),
-    all(env,'SELECT rowid AS _id,* FROM updates ORDER BY rowid'),
-    all(env,'SELECT business,cnt FROM views'),
+        all(env,'SELECT business,cnt FROM views'),
     me.r==='owner'?all(env,'SELECT u,n,r,active FROM admins ORDER BY ts'):Promise.resolve([]),
     H.one(env,"SELECT data FROM sync_state WHERE id='dupign'")]);
   let dupIgn=[];try{dupIgn=JSON.parse((ign&&ign.data)||'[]')}catch(e){}
-  const o={me,dir:[],req:[],rev:[],rep:[],fb:[],ads:{},bc:[],cats:[],cfg:await H.cfgRead(env),adm:[],upds:[],views:{},dupIgn};
+  const o={me,dir:[],req:[],rev:[],rep:[],fb:[],ads:{},bc:[],cats:[],cfg:await H.cfgRead(env),adm:[],views:{},dupIgn};
   biz.forEach(r=>{if(!c(r.name))return;o.dir.push({row:r._id,code:c(r.code),name:c(r.name),cat:c(r.cat),sub:c(r.sub),prof:c(r.prof),address:c(r.address,300),hours:c(r.hours),
     phone1:c(r.phone1),phone2:c(r.phone2),phone3:c(r.phone3),phone4:c(r.phone4),phone5:c(r.phone5),ph1l:c(r.pl1),ph2l:c(r.pl2),ph3l:c(r.pl3),ph4l:c(r.pl4),ph5l:c(r.pl5),
     details:c(r.details,1500),img:c(r.img,500),imgs:c(r.imgs,2000),loc:c(r.location,300),ver:c(r.verified)==='نعم',st:c(r.status)})});
@@ -107,7 +106,6 @@ async function buildAll(env,H,me){
   noti.forEach(r=>{const rp=c(r.repeat),t0=H.cairoToMs(r.send_at),w=bcWhen(t0,rp,now);
     o.bc.push({row:r._id,id:String(r._id),t:c(r.title,150),m:c(r.text,2000),w:c(r.send_at),rep:rp,off:!!c(r.paused),last:w.last?fmt(w.last):'',next:w.next?fmt(w.next):''})});
   cats.forEach(r=>{if(c(r.sec))o.cats.push({code:c(r.code),c:[c(r.sec),c(r.sec_icon),c(r.sub),c(r.sub_icon),c(r.prof),c(r.prof_icon)]})});
-  upds.forEach(r=>{if(c(r.version))o.upds.push({row:r._id,v:c(r.version),d:c(r.date).slice(0,10),u:c(r.url),n:c(r.notes,500),f:c(r.forced)==='نعم'})});
   views.forEach(r=>{if(c(r.business)&&r.cnt>0)o.views[r.business]=r.cnt});
   adm.forEach(r=>o.adm.push({u:r.u,n:r.n,r:r.r,on:!!r.active}));
   return o;
@@ -313,14 +311,6 @@ export async function handleGas(env,req,H){
         return done(title);
       }
       case 'bcDel':await run(env,'DELETE FROM notifications WHERE rowid=?',+b.row);return done('');
-      case 'updSet':{
-        const v=c(b.v,20);if(!/^[0-9][0-9.]{0,19}$/.test(v))throw new Error('رقم الإصدار غير صحيح (مثال 1.4)');
-        const f=[v,c(b.d,20),c(b.n,500),c(b.u,500),b.f?'نعم':''];
-        if(+b.row>0)await run(env,'UPDATE updates SET version=?,date=?,notes=?,url=?,forced=? WHERE rowid=?',...f,+b.row);
-        else await run(env,'INSERT INTO updates(version,date,notes,url,forced) VALUES(?,?,?,?,?)',...f);
-        return done(v);
-      }
-      case 'updDel':await run(env,'DELETE FROM updates WHERE rowid=?',+b.row);return done(c(b.old));
       case 'cfgSet':{
         const it=b.items||{},st=[];
         for(const [k0,v0] of Object.entries(it)){const k=c(k0,60);if(!/^[a-z0-9_]+$/i.test(k))continue;const v=c(v0,2000);

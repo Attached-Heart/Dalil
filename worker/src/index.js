@@ -233,7 +233,7 @@ async function importRows(env,tb,rows,o){
 }
 
 // ---------- مزامنة الشيت ← D1 (يدوي من لوحة التحكم + تلقائي كل 24 ساعة) ----------
-const SYNC_TABLES=['businesses','categories','settings','updates','notifications'];
+const SYNC_TABLES=['businesses','categories','settings','notifications'];
 const SYNC_KEY={businesses:'name',categories:'sec',settings:'key',updates:'version',notifications:'title'};
 function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFEFF/,'');
   for(let i=0;i<t.length;i++){const ch=t[i];
@@ -242,10 +242,17 @@ function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFE
     else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;r.push(c);c='';o.push(r);r=[]}
     else c+=ch}
   if(c||r.length){r.push(c);o.push(r)}return o}
-async function fetchTab(env,tb){
-  const id=String(env.SHEET_ID||'').trim(),pub=String(env.SHEET_PUB||'').trim();
-  if(!id&&!pub)throw new Error('SHEET_PUB أو SHEET_ID غير مضبوط في wrangler.toml');
-  const gids={};String(env.SHEET_GIDS||'').split(',').forEach(s=>{const i=s.indexOf('=');if(i>0)gids[s.slice(0,i).trim()]=s.slice(i+1).trim()});
+// إعداد الشيت: القيم المحفوظة من لوحة الإدارة (sync_state/sheetcfg) تتقدم على wrangler.toml
+async function sheetCfg(env){
+  const r=await one(env,"SELECT data FROM sync_state WHERE id='sheetcfg'");let d={};try{d=JSON.parse((r&&r.data)||'{}')||{}}catch(e){}
+  const eg={};String(env.SHEET_GIDS||'').split(',').forEach(s=>{const i=s.indexOf('=');if(i>0)eg[s.slice(0,i).trim()]=s.slice(i+1).trim()});
+  const saved={};Object.entries(d.gids||{}).forEach(([k,v])=>{if(/^\d+$/.test(String(v)))saved[k]=String(v)});
+  const own=!!(d.id||d.pub);
+  return {id:String(d.id||(own?'':env.SHEET_ID)||'').trim(),pub:String(d.pub||(own?'':env.SHEET_PUB)||'').trim(),gids:Object.assign({},eg,saved),saved,envGids:eg,own:{id:String(d.id||''),pub:String(d.pub||'')}};
+}
+async function fetchTab(env,tb,cfg){
+  cfg=cfg||await sheetCfg(env);const id=cfg.id,pub=cfg.pub,gids=cfg.gids;
+  if(!id&&!pub)throw new Error('معرّف الشيت غير مضبوط — ضعه من لوحة الإدارة (أدوات متقدمة ← المزامنة) أو في wrangler.toml');
   const label=TABLES[tb].label,gid=gids[tb],hasG=gid!==undefined&&gid!=='',tries=[];
   if(hasG&&pub)tries.push('https://docs.google.com/spreadsheets/d/e/'+encodeURIComponent(pub)+'/pub?gid='+encodeURIComponent(gid)+'&single=true&output=csv');
   else if(hasG&&id)tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid));
@@ -264,13 +271,15 @@ async function fetchTab(env,tb){
   }
   throw new Error(last)
 }
-async function syncSheet(env,who){
+async function syncSheet(env,who,only){
   await ensure(env);
-  const rep=[];let ok=true;
-  for(const tb of SYNC_TABLES){
+  const rep=[];let ok=true,cfg=null;
+  const list=only&&SYNC_TABLES.includes(only)?[only]:SYNC_TABLES;
+  try{cfg=await sheetCfg(env)}catch(e){}
+  for(const tb of list){
     const label=TABLES[tb].label;
     try{
-      const rows=await fetchTab(env,tb);
+      const rows=await fetchTab(env,tb,cfg);
       if(rows===null){rep.push({t:tb,label,skip:'مفيش gid للتبويب ده في SHEET_GIDS — اتجاهل'});continue}
       if(!rows.length){rep.push({t:tb,label,skip:'التبويب فاضي — اتجاهل (البيانات الحالية زي ما هي)'});continue}
       await importRows(env,tb,rows,{replace:true,first:true,replaceAds:true,chunk:400});
@@ -278,6 +287,10 @@ async function syncSheet(env,who){
     }catch(e){ok=false;rep.push({t:tb,label,err:String(e&&e.message||e).slice(0,200)})}
   }
   const res={ok,at:Date.now(),by:who,rep};
+  if(list.length<SYNC_TABLES.length){ // مزامنة تبويب واحد: ادمج نتيجته مع آخر تقرير
+    try{const pr=await one(env,"SELECT data FROM sync_state WHERE id='last'"),pd=pr&&JSON.parse(pr.data);
+      if(pd&&Array.isArray(pd.rep)){res.rep=SYNC_TABLES.map(t=>rep.find(x=>x.t===t)||pd.rep.find(x=>x.t===t)).filter(Boolean);res.ok=res.rep.every(x=>!x.err)}}catch(e){}
+  }
   try{await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('last',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",res.at,JSON.stringify(res))}catch(e){}
   return res
 }
@@ -290,7 +303,17 @@ async function admin(env,req,url){
   if(!okTok)return J({error:'unauthorized'},401);
   const p=url.pathname.replace(/^\/admin\/?/,''),tb=url.searchParams.get('t'),cols=ctOf(tb);
   if(p==='schema')return J(Object.fromEntries(Object.entries(TABLES).map(([k,v])=>[k,{label:v.label,cols:v.cols}])));
-  if(p==='sync'&&req.method==='POST')return J(await syncSheet(env,'manual'));
+  if(p==='sync'&&req.method==='POST'){const b=await req.json().catch(()=>({}));return J(await syncSheet(env,'manual',b&&b.only))}
+  if(p==='sheet-config'){
+    if(req.method==='POST'){
+      const b=await req.json().catch(()=>({})),d={id:String(b.id||'').trim(),pub:String(b.pub||'').trim(),gids:{}},okId=x=>!x||/^[A-Za-z0-9_-]{10,200}$/.test(x);
+      if(!okId(d.id)||!okId(d.pub))return J({error:'معرّف الشيت غير صحيح (حروف وأرقام و - _ فقط)'},400);
+      for(const t of SYNC_TABLES){const v=String((b.gids||{})[t]||'').trim();if(!v)continue;if(!/^\d{1,15}$/.test(v))return J({error:'رقم التبويب (gid) لازم يكون أرقامًا فقط'},400);d.gids[t]=v}
+      await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('sheetcfg',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",Date.now(),JSON.stringify(d));
+    }
+    const c=await sheetCfg(env);
+    return J({id:c.own.id,pub:c.own.pub,effId:c.id,effPub:c.pub,saved:c.saved,envGids:c.envGids,tables:SYNC_TABLES.map(t=>({t,label:TABLES[t].label}))});
+  }
   if(p==='sync-status'){const r=await one(env,"SELECT data FROM sync_state WHERE id='last'");let d=null;try{d=r&&JSON.parse(r.data)}catch(e){}return J(d||{none:1})}
   if(p==='stats'){const n=async q=>((await one(env,q))||{}).n||0;
     return J({businesses:await n('SELECT COUNT(*) n FROM businesses'),req:await n("SELECT COUNT(*) n FROM requests WHERE COALESCE(status,'') NOT IN ('تم','تمت الموافقة','مرفوض')"),
