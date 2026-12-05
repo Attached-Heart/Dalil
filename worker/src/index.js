@@ -234,6 +234,7 @@ async function importRows(env,tb,rows,o){
 
 // ---------- مزامنة الشيت ← D1 (يدوي من لوحة التحكم + تلقائي كل 24 ساعة) ----------
 const SYNC_TABLES=['businesses','categories','settings','notifications'];
+const ALL_TABLES=()=>Object.keys(TABLES); // كل التبويبات المتاحة للمزامنة بالـ gid (SYNC_TABLES = الأساسية فقط وهي التلقائية افتراضيًا)
 const SYNC_KEY={businesses:'name',categories:'sec',settings:'key',updates:'version',notifications:'title'};
 function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFEFF/,'');
   for(let i=0;i<t.length;i++){const ch=t[i];
@@ -246,9 +247,9 @@ function csvParse(t){const o=[];let r=[],c='',q=false;t=String(t).replace(/^\uFE
 async function sheetCfg(env){
   const r=await one(env,"SELECT data FROM sync_state WHERE id='sheetcfg'");let d={};try{d=JSON.parse((r&&r.data)||'{}')||{}}catch(e){}
   const eg={};String(env.SHEET_GIDS||'').split(',').forEach(s=>{const i=s.indexOf('=');if(i>0)eg[s.slice(0,i).trim()]=s.slice(i+1).trim()});
-  const saved={};Object.entries(d.gids||{}).forEach(([k,v])=>{if(/^\d+$/.test(String(v)))saved[k]=String(v)});
+  const saved={},auto={};Object.entries(d.gids||{}).forEach(([k,v])=>{if(TABLES[k]&&/^\d+$/.test(String(v)))saved[k]=String(v)});Object.entries(d.auto||{}).forEach(([k,v])=>{if(TABLES[k])auto[k]=!!v});
   const own=!!(d.id||d.pub);
-  return {id:String(d.id||(own?'':env.SHEET_ID)||'').trim(),pub:String(d.pub||(own?'':env.SHEET_PUB)||'').trim(),gids:Object.assign({},eg,saved),saved,envGids:eg,own:{id:String(d.id||''),pub:String(d.pub||'')}};
+  return {id:String(d.id||(own?'':env.SHEET_ID)||'').trim(),pub:String(d.pub||(own?'':env.SHEET_PUB)||'').trim(),gids:Object.assign({},eg,saved),saved,auto,envGids:eg,own:{id:String(d.id||''),pub:String(d.pub||'')}};
 }
 async function fetchTab(env,tb,cfg){
   cfg=cfg||await sheetCfg(env);const id=cfg.id,pub=cfg.pub,gids=cfg.gids;
@@ -256,7 +257,7 @@ async function fetchTab(env,tb,cfg){
   const label=TABLES[tb].label,gid=gids[tb],hasG=gid!==undefined&&gid!=='',tries=[];
   if(hasG&&pub)tries.push('https://docs.google.com/spreadsheets/d/e/'+encodeURIComponent(pub)+'/pub?gid='+encodeURIComponent(gid)+'&single=true&output=csv');
   else if(hasG&&id)tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/export?format=csv&gid='+encodeURIComponent(gid));
-  else if(id)[...new Set([label,label.replace(/^ال/,'')])].forEach(n=>tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent(n)));
+  else if(id&&SYNC_TABLES.includes(tb))[...new Set([label,label.replace(/^ال/,'')])].forEach(n=>tries.push('https://docs.google.com/spreadsheets/d/'+encodeURIComponent(id)+'/gviz/tq?tqx=out:csv&headers=1&sheet='+encodeURIComponent(n)));
   else return null;
   let last='التبويب غير موجود';
   for(const u of tries){
@@ -265,17 +266,22 @@ async function fetchTab(env,tb,cfg){
     if(!r.ok||/^\s*<(!doctype|html)/i.test(txt)){last='جوجل رفض الطلب ('+r.status+') — تأكد إن الشيت منشور على الويب أو مشارك «أي شخص معه الرابط: مشاهد»';continue}
     const a=csvParse(txt),H=(a[0]||[]).map(x=>String(x).trim());
     const map=mapHeaders(tb,H);
-    if(!map[SYNC_KEY[tb]]){last='ما لقيتش عمود «'+((ctOf(tb).find(x=>x[0]===SYNC_KEY[tb])||[])[1]||SYNC_KEY[tb])+'» في التبويب';continue}
-    if(tb!=='businesses'&&mapHeaders('businesses',H).phone1){last='التبويب ده شكله تبويب الأنشطة (اسم التبويب غلط أو مش موجود)';continue}
+    if(SYNC_KEY[tb]&&!map[SYNC_KEY[tb]]){last='ما لقيتش عمود «'+((ctOf(tb).find(x=>x[0]===SYNC_KEY[tb])||[])[1]||SYNC_KEY[tb])+'» في التبويب';continue}
+    if(!SYNC_KEY[tb]&&!Object.keys(map).length){last='ما لقيتش أي عمود في التبويب يطابق أعمدة «'+label+'» — تأكد من رقم التبويب (gid)';continue}
+    if(SYNC_KEY[tb]&&tb!=='businesses'&&mapHeaders('businesses',H).phone1){last='التبويب ده شكله تبويب الأنشطة (اسم التبويب غلط أو مش موجود)';continue}
     return a.slice(1).filter(r=>r.some(x=>x&&String(x).trim())).map(r=>Object.fromEntries(H.map((h,i)=>[h,r[i]==null?'':r[i]]).filter(([h])=>h)));
   }
   throw new Error(last)
 }
-async function syncSheet(env,who,only){
+async function syncSheet(env,who,opt){
   await ensure(env);
-  const rep=[];let ok=true,cfg=null;
-  const list=only&&SYNC_TABLES.includes(only)?[only]:SYNC_TABLES;
+  opt=opt||{};const rep=[];let ok=true,cfg=null;
   try{cfg=await sheetCfg(env)}catch(e){}
+  const hasG=t=>!!(cfg&&cfg.gids[t]),ALL=ALL_TABLES();
+  let list;
+  if(opt.only){const o=[].concat(opt.only).filter(t=>TABLES[t]);list=ALL.filter(t=>o.includes(t))}
+  else if(opt.mode==='auto')list=ALL.filter(t=>(cfg&&cfg.auto[t]!==undefined?cfg.auto[t]:SYNC_TABLES.includes(t))&&(SYNC_TABLES.includes(t)||hasG(t)));
+  else list=ALL.filter(t=>SYNC_TABLES.includes(t)||hasG(t));
   for(const tb of list){
     const label=TABLES[tb].label;
     try{
@@ -287,9 +293,9 @@ async function syncSheet(env,who,only){
     }catch(e){ok=false;rep.push({t:tb,label,err:String(e&&e.message||e).slice(0,200)})}
   }
   const res={ok,at:Date.now(),by:who,rep};
-  if(list.length<SYNC_TABLES.length){ // مزامنة تبويب واحد: ادمج نتيجته مع آخر تقرير
+  if(list.length<ALL.length){ // مزامنة جزئية: ادمج نتيجتها مع آخر تقرير
     try{const pr=await one(env,"SELECT data FROM sync_state WHERE id='last'"),pd=pr&&JSON.parse(pr.data);
-      if(pd&&Array.isArray(pd.rep)){res.rep=SYNC_TABLES.map(t=>rep.find(x=>x.t===t)||pd.rep.find(x=>x.t===t)).filter(Boolean);res.ok=res.rep.every(x=>!x.err)}}catch(e){}
+      if(pd&&Array.isArray(pd.rep)){res.rep=ALL.map(t=>rep.find(x=>x.t===t)||pd.rep.find(x=>x.t===t)).filter(Boolean);res.ok=res.rep.every(x=>!x.err)}}catch(e){}
   }
   try{await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('last',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",res.at,JSON.stringify(res))}catch(e){}
   return res
@@ -303,16 +309,19 @@ async function admin(env,req,url){
   if(!okTok)return J({error:'unauthorized'},401);
   const p=url.pathname.replace(/^\/admin\/?/,''),tb=url.searchParams.get('t'),cols=ctOf(tb);
   if(p==='schema')return J(Object.fromEntries(Object.entries(TABLES).map(([k,v])=>[k,{label:v.label,cols:v.cols}])));
-  if(p==='sync'&&req.method==='POST'){const b=await req.json().catch(()=>({}));return J(await syncSheet(env,'manual',b&&b.only))}
+  if(p==='sync'&&req.method==='POST'){const b=await req.json().catch(()=>({}));return J(await syncSheet(env,'manual',{only:b&&b.only}))}
   if(p==='sheet-config'){
     if(req.method==='POST'){
       const b=await req.json().catch(()=>({})),d={id:String(b.id||'').trim(),pub:String(b.pub||'').trim(),gids:{}},okId=x=>!x||/^[A-Za-z0-9_-]{10,200}$/.test(x);
       if(!okId(d.id)||!okId(d.pub))return J({error:'معرّف الشيت غير صحيح (حروف وأرقام و - _ فقط)'},400);
-      for(const t of SYNC_TABLES){const v=String((b.gids||{})[t]||'').trim();if(!v)continue;if(!/^\d{1,15}$/.test(v))return J({error:'رقم التبويب (gid) لازم يكون أرقامًا فقط'},400);d.gids[t]=v}
+      d.auto={};
+      for(const t of ALL_TABLES()){const v=String((b.gids||{})[t]||'').trim();if(v){if(!/^\d{1,15}$/.test(v))return J({error:'رقم التبويب (gid) لازم يكون أرقامًا فقط'},400);d.gids[t]=v}
+        if(b.auto&&t in b.auto)d.auto[t]=!!b.auto[t]}
       await run(env,"INSERT INTO sync_state(id,ts,data) VALUES('sheetcfg',?,?) ON CONFLICT(id) DO UPDATE SET ts=excluded.ts,data=excluded.data",Date.now(),JSON.stringify(d));
     }
     const c=await sheetCfg(env);
-    return J({id:c.own.id,pub:c.own.pub,effId:c.id,effPub:c.pub,saved:c.saved,envGids:c.envGids,tables:SYNC_TABLES.map(t=>({t,label:TABLES[t].label}))});
+    return J({id:c.own.id,pub:c.own.pub,effId:c.id,effPub:c.pub,saved:c.saved,envGids:c.envGids,
+      tables:ALL_TABLES().map(t=>({t,label:TABLES[t].label,core:SYNC_TABLES.includes(t),gid:c.saved[t]||'',envGid:c.envGids[t]||'',auto:c.auto[t]!==undefined?c.auto[t]:SYNC_TABLES.includes(t)}))});
   }
   if(p==='sync-status'){const r=await one(env,"SELECT data FROM sync_state WHERE id='last'");let d=null;try{d=r&&JSON.parse(r.data)}catch(e){}return J(d||{none:1})}
   if(p==='stats'){const n=async q=>((await one(env,q))||{}).n||0;
@@ -361,7 +370,7 @@ export default {
     ctx.waitUntil((async()=>{
       // المزامنة الليلية تقدر توقفها من لوحة الإدارة (أدوات متقدمة ← المزامنة) لو بتعدّل من اللوحة مباشرة
       const af=await one(env,"SELECT data FROM sync_state WHERE id='autosync'").catch(()=>null);
-      const r=(af&&af.data==='off')?{ok:true,rep:[]}:await syncSheet(env,'cron');
+      const r=(af&&af.data==='off')?{ok:true,rep:[]}:await syncSheet(env,'cron',{mode:'auto'});
       if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '));
       try{await runBackup(env,mkH(),'تلقائي','cron')}catch(e){await adminPing(env,ctx,'صراوة: فشل النسخ الاحتياطي',String(e&&e.message||e))}})());
   },
