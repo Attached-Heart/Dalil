@@ -1,12 +1,13 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#145a45"><title>صراوة بلدنا</title><script src="config.js"></script>
-<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f8f3;color:#16322a;font-family:Cairo,Tahoma,Arial,sans-serif;text-align:center;padding:20px}.c{background:#fff;border:1px solid #dfe9e2;border-radius:22px;padding:28px 22px;max-width:360px;width:100%}img{width:84px;height:84px;border-radius:20px}h1{font-size:20px;margin:12px 0 4px}p{margin:6px 0;color:#58716a}a{display:block;margin-top:16px;padding:12px;border-radius:12px;background:#145a45;color:#fff;font-weight:700;text-decoration:none}</style></head>
-<body><div class="c"><img src="icons/icon-192.png" alt=""><h1>صراوة بلدنا</h1><p id="w"></p><p>جاري فتح الدليل…</p><a id="go" href="./">افتح الدليل</a></div>
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="theme-color" content="#145a45"><title>صراوة بلدنا</title>
+<style>html,body{margin:0;background:#f5f8f3}noscript a{display:block;margin:40vh auto 0;width:max-content;padding:12px 22px;border-radius:12px;background:#145a45;color:#fff;font:700 16px Tahoma,Arial,sans-serif;text-decoration:none}</style></head>
+<body><noscript><a href="./">افتح الدليل</a></noscript>
 <script>(function(){
-var q=new URLSearchParams(location.search),K=["i","n","b","s","c","p"],qs=new URLSearchParams(),k="dir",t="link",w="دليل خدمات القرية",L={i:"جهة في الدليل",n:"جهة في الدليل",b:"نشاط في الدليل",s:"قسم في الدليل",c:"قسم في الدليل",p:"صفحة في التطبيق"};
+/* صفحة فتح الروابط المشتركة: تحويل فوري للتطبيق بدون أي شاشة أو لوجو */
+var q=new URLSearchParams(location.search),K=["i","n","b","s","c","p"],qs=new URLSearchParams(),k="dir",t="link";
 for(var j=0;j<K.length;j++){var v=(q.get(K[j])||"").trim();if(K[j]==="i"||K[j]==="s")v=v.toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,12);if(K[j]==="n")v=v.replace(/\D/g,"").slice(0,8);if(K[j]==="p")v=v.toLowerCase();
- if(v){qs.set(K[j],v);k=v;t=/^[inb]$/.test(K[j])?"id":/^[sc]$/.test(K[j])?"sec":"link";w=L[K[j]];break}}
-document.getElementById("w").textContent=w;
-var to="./"+(qs.toString()?"?"+qs.toString():"");document.getElementById("go").href=to;
-try{fetch((window.API||"")+"/",{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({type:"linkopen",k:k.slice(0,60),t:t}),keepalive:true}).catch(function(){})}catch(e){}
-setTimeout(function(){location.replace(to)},400);
+ if(v){qs.set(K[j],v);k=v;t=/^[inb]$/.test(K[j])?"id":/^[sc]$/.test(K[j])?"sec":"link";break}}
+var to="./"+(qs.toString()?"?"+qs.toString():"");
+try{var u=location.origin+"/api/",b=JSON.stringify({type:"linkopen",k:k.slice(0,60),t:t});
+ if(!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain;charset=utf-8"}))))fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:b,keepalive:true}).catch(function(){})}catch(e){}
+location.replace(to);
 })();</script></body></html>

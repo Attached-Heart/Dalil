@@ -1,18 +1,30 @@
-const V='sarawa-v3',SHELL=["./config.js",'./','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png'];
-self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
+// صراوة بلدنا — Service Worker (سرعة الفتح: الصفحة تُعرض فورًا من الجهاز وتتحدّث بالخلفية)
+const V='sarawa-v4',SHELL=['./','./manifest.webmanifest','./icons/icon-192.png','./icons/icon-512.png','./qr.5a1aed69.js'];
+self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>Promise.all(SHELL.map(u=>c.add(u).catch(()=>{})))).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+const SCOPE=self.registration.scope; // مثال: https://example.com/
+// stale-while-revalidate: رجّع النسخة المحفوظة فورًا (لو موجودة) وحدّثها من الشبكة بالخلفية
+function swr(e,key,fallbackKey){
+  const upd=fetch(key,{cache:'no-cache'}).then(r=>{if(r&&r.ok){const c=r.clone();caches.open(V).then(h=>h.put(key,c))}return r}).catch(()=>null);
+  e.waitUntil(upd);
+  return caches.match(key).then(hit=>hit||(fallbackKey&&caches.match(fallbackKey))||upd.then(r=>r||new Response('offline',{status:503,headers:{'Content-Type':'text/plain'}})));
+}
 self.addEventListener('fetch',e=>{
   const r=e.request;if(r.method!=='GET')return;
   const u=new URL(r.url);
-  if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/photo/'))return; // طلبات الـ API والصور مباشرة من الشبكة
   if(u.origin===location.origin){
-    // الصفحة: الشبكة أولاً ثم النسخة المحفوظة
-    e.respondWith(fetch(r).then(x=>{if(x.ok){const c=x.clone();caches.open(V).then(h=>h.put(r,c))}return x}).catch(()=>caches.match(r).then(m=>m||caches.match('./'))));
+    if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/photo/'))return; // API والصور من الشبكة مباشرة (الصور لها كاش المتصفح)
+    // الصفحة الرئيسية (حتى لو فيها ?i= أو ?s= من روابط المشاركة): نفس الملف المحفوظ
+    if(r.mode==='navigate'&&(u.pathname==='/'||u.pathname==='/index.html')){e.respondWith(swr(e,SCOPE));return}
+    // sw.js نفسه يتحدّث من المتصفح، ولوحة الإدارة دائمًا من الشبكة (عشان تتوافق مع آخر نسخة من الـ Worker)
+    if(u.pathname==='/sw.js'||/^\/admin/.test(u.pathname))return;
+    // ملفات الصور وQR بأسماء فيها بصمة (ثابتة للأبد): كاش أولًا بدون إعادة تحقق
+    if(/^\/(img\/|qr\.)/.test(u.pathname)){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(x=>{if(x.ok){const c=x.clone();caches.open(V).then(h=>h.put(r,c))}return x})));return}
+    e.respondWith(swr(e,r.url.split('#')[0]));
     return;
   }
-  // مكتبات الخريطة والخطوط: من الكاش أولاً
+  // الخطوط ومكتبات الخريطة: من الكاش أولًا
   if(u.hostname==='cdnjs.cloudflare.com'||u.hostname==='fonts.googleapis.com'||u.hostname==='fonts.gstatic.com'){
     e.respondWith(caches.match(r).then(m=>m||fetch(r).then(x=>{if(x.ok||x.type==='opaque'){const c=x.clone();caches.open(V).then(h=>h.put(r,c))}return x})));
   }
-  // باقي الطلبات (الشيت، السكربت، الصور) تمر مباشرة؛ التطبيق يحفظ بياناته بنفسه
 });
