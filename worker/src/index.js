@@ -362,6 +362,13 @@ async function admin(env,req,url){
   return J({error:'not found'},404);
 }
 
+// ---------- كاش الحافة (Cloudflare Cache API) لقراءات التطبيق ----------
+// الفتح يخدم من أقرب مركز بيانات بدون ما يلمس D1. التعديلات من لوحة الإدارة تمسح الكاش فورًا في نفس المركز، وباقي المراكز خلال EDGE_TTL ثانية.
+const EDGE_TTL=30;
+const edge=()=>(typeof caches!=='undefined'&&caches.default)?caches.default:null;
+const edgeKey=(origin,path,only)=>new Request(origin+'/api'+path+(only?'?only='+encodeURIComponent(only):''));
+async function bustEdge(origin){try{const c=edge();if(!c)return;for(const [p,o] of [['/sheet.csv'],['/'],['/','cfg'],['/','cats']])await c.delete(edgeKey(origin,p,o))}catch(e){}}
+
 // أدوات تُمرَّر لطبقة لوحة الإدارة (gas.js)
 const mkH=()=>({all,one,run,c,fmt,nz,cairoToMs,genCode,CORS,cfgRead});
 
@@ -381,10 +388,20 @@ export default {
     if(!/^\/(api(\/|$)|photo\/)/.test(url.pathname))return env.ASSETS?env.ASSETS.fetch(req):new Response('not found',{status:404});
     url.pathname=url.pathname.replace(/^\/api(?=\/|$)/,'')||'/';
     try{
+      // قراءات التطبيق العامة: من كاش الحافة قبل أي اتصال بقاعدة البيانات (?fresh=... يتخطى الكاش)
+      const cacheable=req.method==='GET'&&(url.pathname==='/sheet.csv'||url.pathname==='/')&&!url.searchParams.has('fresh');
+      const only0=url.searchParams.get('only'),ec=cacheable?edge():null,ekey=ec?edgeKey(url.origin,url.pathname,only0):null;
+      if(ec){const hit=await ec.match(ekey);if(hit)return hit}
+      const cached=async mk=>{const res=await mk();if(!cacheable||res.status!==200)return res;
+        const out=new Response(await res.text(),{status:200,headers:{...CORS,'Content-Type':res.headers.get('Content-Type'),'Cache-Control':'public, max-age='+EDGE_TTL}});
+        if(ec)ctx.waitUntil(ec.put(ekey,out.clone()));return out};
       if(!env.DB)return T('error: D1 binding DB missing',500);
-      await ensure(env);await gensure(env);
-      if(url.pathname==='/gas')return await handleGas(env,req,mkH());
-      if(url.pathname.startsWith('/admin'))return await admin(env,req,url);
+      await Promise.all([ensure(env),gensure(env)]);
+      if(url.pathname==='/gas'||url.pathname.startsWith('/admin')){
+        const res=url.pathname==='/gas'?await handleGas(env,req,mkH()):await admin(env,req,url);
+        if(req.method!=='GET')ctx.waitUntil(bustEdge(url.origin));
+        return res;
+      }
       if(url.pathname.startsWith('/photo/')){
         const r=await one(env,'SELECT data FROM photos WHERE id=?',url.pathname.slice(7));
         if(!r)return new Response('not found',{status:404,headers:CORS});
@@ -393,11 +410,11 @@ export default {
         return new Response(bin,{headers:{...CORS,'Content-Type':mime,'Cache-Control':'public, max-age=31536000, immutable'}});
       }
       if(req.method==='POST')return await post(env,req,ctx);
-      if(url.pathname==='/sheet.csv')return new Response(await sheetCsv(env),{headers:{...CORS,'Content-Type':'text/csv; charset=utf-8','Cache-Control':'no-store'}});
+      if(url.pathname==='/sheet.csv')return await cached(async()=>new Response(await sheetCsv(env),{headers:{...CORS,'Content-Type':'text/csv; charset=utf-8','Cache-Control':'no-store'}}));
       const only=url.searchParams.get('only');
-      if(only==='cfg')return J({__cfg:await cfgRead(env)});
-      if(only==='cats')return J({__cats:await catsRead(env)});
-      return J(await getAll(env));
+      if(only==='cfg')return await cached(async()=>J({__cfg:await cfgRead(env)}));
+      if(only==='cats')return await cached(async()=>J({__cats:await catsRead(env)}));
+      return await cached(async()=>J(await getAll(env)));
     }catch(err){return T('error: '+(err&&err.message||err),500)}
   }
 };

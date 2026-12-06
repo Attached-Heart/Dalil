@@ -28,11 +28,16 @@ let gready=null;
 export function gensure(env){
   if(!gready){
     gready=(async()=>{
-      await env.DB.batch([
-        env.DB.prepare('CREATE TABLE IF NOT EXISTS admins(u TEXT PRIMARY KEY,n TEXT,r TEXT,active INTEGER DEFAULT 1,ph TEXT,ts INTEGER)'),
-        env.DB.prepare('CREATE TABLE IF NOT EXISTS admin_log(ts INTEGER,u TEXT,a TEXT,x TEXT)'),
-        env.DB.prepare('CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,kind TEXT,by TEXT,log TEXT,size INTEGER,data TEXT)')]);
-      for(const sql of ["ALTER TABLE reports ADD COLUMN status TEXT DEFAULT ''","ALTER TABLE feedback ADD COLUMN status TEXT DEFAULT ''"]){try{await env.DB.prepare(sql).run()}catch(e){}}
+      const mk=s=>env.DB.prepare(s);
+      const [, chk]=await Promise.all([
+        env.DB.batch([
+          mk('CREATE TABLE IF NOT EXISTS admins(u TEXT PRIMARY KEY,n TEXT,r TEXT,active INTEGER DEFAULT 1,ph TEXT,ts INTEGER)'),
+          mk('CREATE TABLE IF NOT EXISTS admin_log(ts INTEGER,u TEXT,a TEXT,x TEXT)'),
+          mk('CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,kind TEXT,by TEXT,log TEXT,size INTEGER,data TEXT)')]),
+        mk("SELECT (SELECT COUNT(*) FROM pragma_table_info('reports') WHERE name='status') a,(SELECT COUNT(*) FROM pragma_table_info('feedback') WHERE name='status') b").first().catch(()=>null)]);
+      // أعمدة الحالة تُضاف مرة واحدة فقط لو ناقصة (بدون محاولات فاشلة في كل تشغيل)
+      if(chk&&!chk.a)try{await mk("ALTER TABLE reports ADD COLUMN status TEXT DEFAULT ''").run()}catch(e){}
+      if(chk&&!chk.b)try{await mk("ALTER TABLE feedback ADD COLUMN status TEXT DEFAULT ''").run()}catch(e){}
     })().catch(e=>{gready=null;throw e});
   }
   return gready;
