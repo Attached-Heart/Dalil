@@ -15,7 +15,9 @@ self.addEventListener('fetch',e=>{
   const r=e.request;if(r.method!=='GET')return;
   const u=new URL(r.url);
   if(u.origin===location.origin){
-    if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/photo/'))return; // API والصور من الشبكة مباشرة (الصور لها كاش المتصفح)
+    if(u.pathname.startsWith('/api/')||u.pathname.startsWith('/photo/'))return;
+    // تحديث يدوي (?fresh=...): من الشبكة مباشرة، ونحفظ النتيجة تحت الرابط الأساسي (بدل تراكم نسخة كاش لكل طلب)
+    if(u.searchParams.has('fresh')){e.respondWith(fetch(r).then(x=>{if(x&&x.ok){const c=x.clone(),k=new URL(u.href);k.searchParams.delete('fresh');caches.open(V).then(h=>h.put(k.href,c))}return x}));return} // API والصور من الشبكة مباشرة (الصور لها كاش المتصفح)
     // الصفحة الرئيسية (حتى لو فيها ?i= أو ?s= من روابط المشاركة): نفس الملف المحفوظ
     if(r.mode==='navigate'&&(u.pathname==='/'||u.pathname==='/index.html')){e.respondWith(swr(e,SCOPE));return}
     // sw.js نفسه يتحدّث من المتصفح، ولوحة الإدارة دائمًا من الشبكة (عشان تتوافق مع آخر نسخة من الـ Worker)
