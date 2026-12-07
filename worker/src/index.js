@@ -405,7 +405,7 @@ async function aiData(env){
   const now=Date.now();
   if(aiCache&&now-aiCacheAt<6e4)return aiCache;
   const rows=(await all(env,"SELECT rowid AS id,name,cat,sub,prof,address,details,phone1,phone2,phone3,phone4,phone5 FROM businesses WHERE name<>''")).map(r=>({
-    id:r.id,name:c(r.name,80),cat:c(r.cat,60),sub:c(r.sub,60),addr:c(r.address,80),
+    id:r.id,name:c(r.name,200),cat:c(r.cat,60),sub:c(r.sub,60),addr:c(r.address,80),
     phone:[r.phone1,r.phone2,r.phone3,r.phone4,r.phone5].map(p=>c(p,30)).find(p=>/\d{6,}/.test(p))||'',
     _n:nz(r.name),_c:nz(r.cat),_s:nz(r.sub),_p:nz(r.prof),_a:nz(r.address),_d:nz(c(r.details,400))
   }));
