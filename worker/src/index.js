@@ -75,8 +75,8 @@ async function getAll(env){
 }
 async function sheetCsv(env){
   const cols=TABLES.businesses.cols,rows=await all(env,'SELECT rowid AS _id,* FROM businesses ORDER BY rowid');
-  const H=['الاسم','القسم','العنوان','الهاتف 1','التفاصيل','الصورة','الهاتف 2','مواعيد العمل','القسم الفرعي','المهنة','الهاتف 3','الهاتف 4','الهاتف 5','موثق','الحالة','الموقع','صور إضافية','كود الجهة','رقم الجهة','تصنيف الهاتف 1','تصنيف الهاتف 2','تصنيف الهاتف 3','تصنيف الهاتف 4','تصنيف الهاتف 5'];
-  const K=['name','cat','address','phone1','details','img','phone2','hours','sub','prof','phone3','phone4','phone5','verified','status','location','imgs','code',null,'pl1','pl2','pl3','pl4','pl5'];
+  const H=['الاسم','القسم','العنوان','الهاتف 1','التفاصيل','الصورة','الهاتف 2','مواعيد العمل','القسم الفرعي','المهنة','الهاتف 3','الهاتف 4','الهاتف 5','موثق','الحالة','الموقع','صور إضافية','كود الجهة','رقم الجهة','تصنيف الهاتف 1','تصنيف الهاتف 2','تصنيف الهاتف 3','تصنيف الهاتف 4','تصنيف الهاتف 5','المجموعة','اسم الفرع'];
+  const K=['name','cat','address','phone1','details','img','phone2','hours','sub','prof','phone3','phone4','phone5','verified','status','location','imgs','code',null,'pl1','pl2','pl3','pl4','pl5','grp','branch'];
   const ads=await all(env,'SELECT * FROM ads ORDER BY n'),ah=[],av=[];
   ads.forEach(a=>{const n=a.n;if(!(n>=1&&n<=10)||!c(a.url))return;
     [['إعلان',a.url],['رابط إعلان',a.link],['نوع إعلان',a.type],['ابعاد إعلان',a.dims],['بداية إعلان',a.start],['نهاية إعلان',a.end]].forEach(([h,v])=>{if(c(v)){ah.push(h+' '+n);av.push(c(v,2000))}})});

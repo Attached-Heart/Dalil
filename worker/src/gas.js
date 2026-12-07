@@ -9,10 +9,10 @@ const unb64u=s=>Uint8Array.from(atob(String(s).replace(/-/g,'+').replace(/_/g,'/
 const teq=(a,b)=>{a=String(a);b=String(b);if(a.length!==b.length)return false;let r=0;for(let i=0;i<a.length;i++)r|=a.charCodeAt(i)^b.charCodeAt(i);return r===0};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
-const MIN={all:1,stats:1,upload:1,chpass:1,save:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
+const MIN={all:1,stats:1,upload:1,chpass:1,save:1,linkBranches:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
   adSet:2,bcSet:2,bcDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
   adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
-const ACT={save:'حفظ اسم',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
+const ACT={save:'حفظ اسم',linkBranches:'ربط فروع',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
   adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
   adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
 
@@ -34,10 +34,12 @@ export function gensure(env){
           mk('CREATE TABLE IF NOT EXISTS admins(u TEXT PRIMARY KEY,n TEXT,r TEXT,active INTEGER DEFAULT 1,ph TEXT,ts INTEGER)'),
           mk('CREATE TABLE IF NOT EXISTS admin_log(ts INTEGER,u TEXT,a TEXT,x TEXT)'),
           mk('CREATE TABLE IF NOT EXISTS backups(id INTEGER PRIMARY KEY AUTOINCREMENT,ts INTEGER,kind TEXT,by TEXT,log TEXT,size INTEGER,data TEXT)')]),
-        mk("SELECT (SELECT COUNT(*) FROM pragma_table_info('reports') WHERE name='status') a,(SELECT COUNT(*) FROM pragma_table_info('feedback') WHERE name='status') b").first().catch(()=>null)]);
+        mk("SELECT (SELECT COUNT(*) FROM pragma_table_info('reports') WHERE name='status') a,(SELECT COUNT(*) FROM pragma_table_info('feedback') WHERE name='status') b,(SELECT COUNT(*) FROM pragma_table_info('businesses') WHERE name='grp') c,(SELECT COUNT(*) FROM pragma_table_info('businesses') WHERE name='branch') d").first().catch(()=>null)]);
       // أعمدة الحالة تُضاف مرة واحدة فقط لو ناقصة (بدون محاولات فاشلة في كل تشغيل)
       if(chk&&!chk.a)try{await mk("ALTER TABLE reports ADD COLUMN status TEXT DEFAULT ''").run()}catch(e){}
       if(chk&&!chk.b)try{await mk("ALTER TABLE feedback ADD COLUMN status TEXT DEFAULT ''").run()}catch(e){}
+      if(chk&&!chk.c)try{await mk("ALTER TABLE businesses ADD COLUMN grp TEXT DEFAULT ''").run()}catch(e){}
+      if(chk&&!chk.d)try{await mk("ALTER TABLE businesses ADD COLUMN branch TEXT DEFAULT ''").run()}catch(e){}
     })().catch(e=>{gready=null;throw e});
   }
   return gready;
@@ -101,7 +103,7 @@ async function buildAll(env,H,me){
   const o={me,dir:[],req:[],rev:[],rep:[],fb:[],ads:{},bc:[],cats:[],cfg:await H.cfgRead(env),adm:[],views:{},dupIgn};
   biz.forEach(r=>{if(!c(r.name))return;o.dir.push({row:r._id,code:c(r.code),name:c(r.name),cat:c(r.cat),sub:c(r.sub),prof:c(r.prof),address:c(r.address,300),hours:c(r.hours),
     phone1:c(r.phone1),phone2:c(r.phone2),phone3:c(r.phone3),phone4:c(r.phone4),phone5:c(r.phone5),ph1l:c(r.pl1),ph2l:c(r.pl2),ph3l:c(r.pl3),ph4l:c(r.pl4),ph5l:c(r.pl5),
-    details:c(r.details,1500),img:c(r.img,500),imgs:c(r.imgs,2000),loc:c(r.location,300),ver:c(r.verified)==='نعم',st:c(r.status)})});
+    details:c(r.details,1500),img:c(r.img,500),imgs:c(r.imgs,2000),loc:c(r.location,300),ver:c(r.verified)==='نعم',st:c(r.status),grp:c(r.grp),branch:c(r.branch)})});
   req.forEach(r=>{const s=c(r.status);o.req.push({r:r._id,c:[fmt(r.ts),c(r.name),c(r.category),c(r.address),c(r.phone1),c(r.details,1500),c(r.photo),c(r.phone2),c(r.hours),c(r.sub),c(r.prof),c(r.phone3),c(r.phone4),c(r.phone5)],
     s:s==='تم'?'تمت الموافقة':s,l:c(r.location),g:c(r.imgs,2000),t1:c(r.pl1),t2:c(r.pl2),t3:c(r.pl3),t4:c(r.pl4),t5:c(r.pl5)})});
   rev.forEach(r=>o.rev.push({r:r._id,c:[fmt(r.ts),c(r.business),String(Number(r.stars)||0),c(r.name),c(r.comment,500),c(r.approved)]}));
@@ -188,10 +190,10 @@ const PH=['phone1','phone2','phone3','phone4','phone5'],PL=['ph1l','ph2l','ph3l'
 function bizVals(H,d){
   const c=H.c,v=[c(d.name,80),c(d.cat,60),c(d.sub,60),c(d.prof,60),c(d.address,200),c(d.hours,120)];
   PH.forEach(k=>v.push(c(d[k],30)));PL.forEach(k=>v.push(c(d[k],20)));
-  v.push(c(d.details,1000),c(d.img,500),c(String(d.imgs||'').split(/[\s|]+/).filter(Boolean).slice(0,10).join('|'),2000),c(d.loc,200),d.ver?'نعم':'',['pin','ad'].includes(d.st)?d.st:'');
+  v.push(c(d.details,1000),c(d.img,500),c(String(d.imgs||'').split(/[\s|]+/).filter(Boolean).slice(0,10).join('|'),2000),c(d.loc,200),d.ver?'نعم':'',['pin','ad'].includes(d.st)?d.st:'',c(d.grp,80),c(d.branch,80));
   return v;
 }
-const BCOLS='name,cat,sub,prof,address,hours,phone1,phone2,phone3,phone4,phone5,pl1,pl2,pl3,pl4,pl5,details,img,imgs,location,verified,status'.split(',');
+const BCOLS='name,cat,sub,prof,address,hours,phone1,phone2,phone3,phone4,phone5,pl1,pl2,pl3,pl4,pl5,details,img,imgs,location,verified,status,grp,branch'.split(',');
 async function moveName(env,H,from,to){
   if(!from||from===to)return;
   await H.run(env,'UPDATE reviews SET business=? WHERE business=?',to,from);
@@ -266,6 +268,13 @@ export async function handleGas(env,req,H){
         const d=b.d||{};await saveBiz(env,H,+b.row,b.old,d);const nm=c(d.name,80);
         for(const x of (Array.isArray(b.del)?b.del:[])){await moveName(env,H,c(x.old,100),nm);if(+x.row)await run(env,'DELETE FROM businesses WHERE rowid=?',+x.row)}
         return done(nm);
+      }
+      case 'linkBranches':{
+        // ربط عدة أنشطة كفروع لمجموعة واحدة (أو فك الربط لو المجموعة فاضية)
+        const ids=(Array.isArray(b.rows)?b.rows:[]).map(Number).filter(x=>x>0).slice(0,60),grp=c(b.grp,80),lb=b.labels&&typeof b.labels==='object'?b.labels:{};
+        if(ids.length<1)throw new Error('اختر نشاطًا واحدًا على الأقل');
+        const st=ids.map(id=>{const l=c(lb[id],80);return l?env.DB.prepare('UPDATE businesses SET grp=?,branch=? WHERE rowid=?').bind(grp,l,id):env.DB.prepare('UPDATE businesses SET grp=? WHERE rowid=?').bind(grp,id)});
+        await batchChunks(env,st);return done(grp?grp+' ('+ids.length+')':'فك ربط ('+ids.length+')');
       }
       case 'dupIgn':{
         const r=await one(env,"SELECT data FROM sync_state WHERE id='dupign'");let l=[];try{l=JSON.parse((r&&r.data)||'[]')}catch(e){}
