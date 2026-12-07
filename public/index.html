@@ -430,14 +430,15 @@ const SQ_G=new Map();
 function sqOsa(a,b,lim){const n=a.length,m=b.length;if(Math.abs(n-m)>lim)return lim+1;let p2=null,p1=[],c=[];for(let j=0;j<=m;j++)p1[j]=j;
  for(let i=1;i<=n;i++){c=[i];let mn=i;for(let j=1;j<=m;j++){const cost=a[i-1]===b[j-1]?0:1;let v=Math.min(p1[j]+1,c[j-1]+1,p1[j-1]+cost);if(p2&&i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])v=Math.min(v,p2[j-2]+1);c[j]=v;if(v<mn)mn=v}
   if(mn>lim)return lim+1;p2=p1;p1=c}return p1[m]}
-function sqPrep(raw){const n=sqFold(raw);if(!n)return null;return{n:n,t:n.split(" ").filter(Boolean).slice(0,6).map(t=>{const w=sqStem(t);return{t:t,w:w,g:SQ_G.get(w)||null}})}}
+function sqPrep(raw){const n=sqFold(raw);if(!n)return null;const r0=norm(raw);return{dg:/^[\d\s+\-().]+$/.test(r0)?r0.replace(/\D/g,""):"",n:n,t:n.split(" ").filter(Boolean).slice(0,6).map(t=>{const w=sqStem(t);return{t:t,w:w,g:SQ_G.get(w)||null}})}}
 const sqWord=(hay,w)=>(" "+hay+" ").includes(" "+w+" ");
 const sqWords=hay=>hay.split(" ").filter(Boolean).map(sqStem);
 function sqFuzzy(hay,w){const lim=w.length>=7?2:1;if(w.length<3)return false;return sqWords(hay).some(x=>{if(Math.abs(x.length-w.length)<=lim&&sqOsa(x,w,lim)<=lim)return true;return x.length>w.length&&sqOsa(x.slice(0,w.length),w,1)<=1})}
 /* يرجع 0 = لا يطابق، 1 = تقريبي (أخطاء إملائية)، 2 = مرادفات، 3 = كلمات مطابقة، 4/5 = العبارة كاملة */
 function sqScore(b,P,H){
   if(!P)return 5;
-  const prim=sqFold([b.name,b.grp,b.prof,b.cat,b.sub].join(" ")),all=H||sqFold([b.name,b.grp,b.br,b.prof,b.cat,b.sub,b.address,(b.phones||[]).join(" "),b.details,b.hours].join(" "));
+  const X=sqIdx(b),prim=X.prim,all=H||X.all;
+  if(sqPhone(X,P))return 4;
   if(P.n.length>=2&&all.includes(P.n))return prim.includes(P.n)?5:4;
   let tier=3;
   for(const k of P.t){
@@ -449,6 +450,45 @@ function sqScore(b,P,H){
     return 0}
   return tier}
 const sqMatch=(b,P)=>sqScore(b,P)>0;
+/* فهرس البحث لكل نشاط: يُبنى مرة واحدة ويُعاد بناؤه تلقائيًا عند تحديث البيانات */
+const _sqX=new WeakMap();
+function sqIdx(b){let x=_sqX.get(b);if(x)return x;const nm=sqFold(b.name);
+  x={nm:nm,nw:nm.split(" ").filter(Boolean),gr:sqFold([b.grp,b.br].join(" ")),pf:sqFold([b.prof,b.sub,b.cat].join(" ")),
+   prim:sqFold([b.name,b.grp,b.prof,b.cat,b.sub].join(" ")),
+   all:sqFold([b.name,b.grp,b.br,b.prof,b.cat,b.sub,b.address,(b.phones||[]).join(" "),b.details,b.hours].join(" ")),
+   ph:(b.phones||[]).map(p=>String(p).replace(/\D/g,"")).filter(Boolean)};
+  _sqX.set(b,x);return x}
+const sqPhone=(X,P)=>!!P.dg&&P.dg.length>=3&&X.ph.some(p=>p.includes(P.dg)||(P.dg.length>=9&&p.slice(-9)===P.dg.slice(-9)));
+/* درجة الصلة (0 = لا يطابق): 100 اسم مطابق تمامًا ... 10 تقريبي. تُستخدم للترتيب فقط، والفلترة تبقى على sqScore */
+function sqRank(b,P){
+  const s=sqScore(b,P);if(!s)return 0;
+  const X=sqIdx(b),n=P.n,T=P.t,q=sqStem(n);
+  if(sqPhone(X,P))return 97;
+  const lit=T.filter(k=>k.w.length>=2&&(X.prim.includes(k.t)||X.prim.includes(k.w))).length;
+  if(n.length<2||s<3)return s===2?20+6*Math.min(lit,2):s===1?10:32;
+  const ns=sqStem(X.nm),tk=T.length>0&&T.every(k=>k.w.length>=2);
+  if(X.nm===n||ns===q)return 100;
+  if(X.nm.startsWith(n+" ")||ns.startsWith(q+" "))return 94;
+  if(X.nm.startsWith(n)||ns.startsWith(q))return 90;
+  if(sqWord(X.nm,n)||sqWord(X.nm,q))return 86;
+  if(X.nm.includes(n)||(q.length>=2&&X.nm.includes(q)))return 78;
+  if(tk){
+    if(T.every(k=>X.nw.some(w=>w===k.t||sqStem(w)===k.w)))return 76;
+    if(T.every(k=>X.nw.some(w=>w.startsWith(k.w))))return 72;
+    if(T.every(k=>X.nm.includes(k.w)))return 68}
+  if(X.gr.includes(n)||(q.length>=2&&X.gr.includes(q)))return 64;
+  if(sqWord(X.pf,n)||sqWord(X.pf,q))return 60;
+  if(tk&&T.every(k=>X.pf.includes(k.w)||X.nm.includes(k.w)||(k.g&&k.g.some(g=>g.length>=3?X.pf.includes(g):sqWord(X.pf,g)))))return 56;
+  if(X.pf.includes(n)||(q.length>=2&&X.pf.includes(q)))return 52;
+  if(tk&&T.every(k=>X.pf.includes(k.w)||X.nm.includes(k.w)))return 48;
+  if(X.prim.includes(n))return 46;
+  if(tk&&T.every(k=>X.prim.includes(k.t)||X.prim.includes(k.w)))return 44;
+  if(X.all.includes(n))return 38;
+  return 32}
+/* خريطة الصلة (اسم النشاط → درجة) تُحسب مرة لكل نص بحث وتُشارك بين القائمة والنتائج السريعة */
+var _srK=null,_srL=null,_srM=null;
+function sqRanks(raw){const P=sqPrep(raw);if(!P)return null;const L=list();if(_srK===raw&&_srL===L)return _srM;
+  const m=new Map();L.forEach(b=>m.set(b.name,sqRank(b,P)));_srK=raw;_srL=L;_srM=m;return m}
 
 /* سجل البحث */
 let HIST=[];try{HIST=JSON.parse(ls.get("sb_hist")||"[]");if(!Array.isArray(HIST))HIST=[]}catch(e){HIST=[]}
@@ -489,16 +529,16 @@ const k=CATS.find(c=>c[0]===cat),hs=new Set(L.filter(b=>b.cat===cat&&b.sub).map(
 $("subRow").hidden=!subs.length;$("subRow").innerHTML=subs.length?`<button class="filter ${sub==="الكل"?"active":""}" data-sub="الكل">الكل</button>`+subs.map(s=>`<button class="filter ${sub===s[0]?"active":""}" data-sub="${esc(s[0])}">${s[1]} ${esc(s[0])}</button>`).join(""):""}
 const byName=(a,b)=>a.name.localeCompare(b.name,"ar"),sorters={name:byName,verf:(a,b)=>(b.ver?1:0)-(a.ver?1:0)||byName(a,b),views:(a,b)=>(views[b.name]||0)-(views[a.name]||0)||byName(a,b),rating:(a,b)=>avg(b.name)-avg(a.name)||cnt(b.name)-cnt(a.name)||byName(a,b)};
 var _rbT=0;function _idle(f){window.requestIdleCallback?requestIdleCallback(f,{timeout:250}):setTimeout(f,16)}
-function renderBusinesses(){const q=norm($("searchInput").value),so=$("sortSelect").value;if(so==="near"&&!NEAR)askNear();const SP=sqPrep($("searchInput").value),SC=new Map();if(SP)list().forEach(b=>SC.set(b.name,sqScore(b,SP)));$("emergency").hidden=!!q;$("mapSection").hidden=!!q||!cfOn("map_on");
+function renderBusinesses(){const q=norm($("searchInput").value),so=$("sortSelect").value;if(so==="near"&&!NEAR)askNear();const SC=sqRanks($("searchInput").value)||new Map();$("emergency").hidden=!!q;$("mapSection").hidden=!!q||!cfOn("map_on");
 let l=list().filter(b=>(cat==="الكل"||b.cat===cat)&&(sub==="الكل"||b.sub===sub)&&hrsPass(b.hours)&&(!profF||norm(b.prof)===norm(profF))&&(!q||SC.get(b.name)>0));
-l.sort(so==="near"?(a,b)=>{const x=distOf(a),y=distOf(b);return x==null&&y==null?byName(a,b):x==null?1:y==null?-1:x-y||byName(a,b)}:(sorters[so]||sorters.def));if(q)l.sort((a,b)=>(SC.get(b.name)>=3?1:0)-(SC.get(a.name)>=3?1:0));l=[...l.filter(b=>b.st),...l.filter(b=>!b.st)];
+l.sort(so==="near"?(a,b)=>{const x=distOf(a),y=distOf(b);return x==null&&y==null?byName(a,b):x==null?1:y==null?-1:x-y||byName(a,b)}:(sorters[so]||sorters.def));l=[...l.filter(b=>b.st),...l.filter(b=>!b.st)];if(q)l.sort((a,b)=>Math.floor((SC.get(b.name)||0)/10)-Math.floor((SC.get(a.name)||0)/10));
 if(!q&&cf("branches_collapse","0")==="1"){const _sn=new Set;l=l.filter(b=>{if(!b.gk)return true;if(_sn.has(b.gk))return false;_sn.add(b.gk);return true})}
 if(q)logSearch($("searchInput").value,l.length);$("resultsTitle").textContent=q?`نتائج البحث (${l.length})`:profF?"المهنة: "+profF:cat==="الكل"?"صراوة بلدنا":sub!=="الكل"?cat+" › "+sub:cat;
 {const sb=$("shareSecBtn");if(sb)sb.hidden=!!q||!(profF||cat!=="الكل")}const _tk=_rbT=(_rbT|0)+1,_g=$("businessGrid");_g.innerHTML=l.slice(0,24).map(card).join("");if(l.length>24){let _i=24;const _st=()=>{if(_tk!==_rbT)return;_g.insertAdjacentHTML("beforeend",l.slice(_i,_i+60).map(card).join(""));_i+=60;if(_i<l.length)_idle(_st)};_idle(_st)}$("emptyState").hidden=l.length>0||!rows.length;
 $("statusNote").textContent=rows.length?note:"جاري تحميل الدليل…";renderFavStrip();renderQuick();updMapCta();$("profBar").hidden=!profF;$("profBar").innerHTML=profF?`<span>المهنة: <b>${esc(profF)}</b></span><button type="button" data-clrprof>✕ إلغاء</button>`:""}
 function renderQuick(){const q=norm($("searchInput").value),box=$("quickResults");
 if(!q){if(HIST.length&&document.activeElement===$("searchInput")){box.hidden=false;box.innerHTML=histHtml()}else{box.hidden=true;box.innerHTML=""}return}
-const SP=sqPrep($("searchInput").value),SQ=new Map();let l=list().filter(b=>{const s=sqScore(b,SP);SQ.set(b.name,s);return s>0});l.sort((a,b)=>(SQ.get(b.name)>=3?1:0)-(SQ.get(a.name)>=3?1:0));box.hidden=false;
+const SQ=sqRanks($("searchInput").value)||new Map();let l=list().filter(b=>SQ.get(b.name)>0);l.sort((a,b)=>(SQ.get(b.name)-SQ.get(a.name))||((b.st?1:0)-(a.st?1:0)));box.hidden=false;
 box.innerHTML=l.length?l.slice(0,8).map(b=>`<div class="qr-item"><span class="qr-ic" data-open="${esc(b.name)}">${b.icon}</span><div class="qt" data-open="${esc(b.name)}"><strong>${esc(b.name)}${vb(b)}</strong><small>${[b.prof||(b.known?b.cat:""),b.address].filter(Boolean).map(x=>esc(x)).join(" • ")}</small></div>${b.phone?`<span class="ibs">${ibtns(b.phone,b.name)}</span>`:""}</div>`).join("")+(l.length>8?`<p class="qr-more">و ${l.length-8} نتائج أخرى في الدليل بالأسفل</p>`:""):`<p class="qr-more">لا توجد نتائج. جرّب كلمة أخرى.</p>`}
 function drawDet(n){const b=list().find(x=>x.name===n);if(!b){showPage("dir");return}curDet=n;
 const ph=b.phones,r=reviews[n]||{},cm=(r.comments||[]).map(c=>`<div class="cm"><b>${esc(c.name)}</b> <span class="stars">${starStr(c.stars)}</span><p>${esc(c.text)}</p></div>`).join("");
