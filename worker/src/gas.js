@@ -120,34 +120,35 @@ async function buildAll(env,H,me){
 
 // ---------- الإحصاءات ----------
 async function buildStats(env,H){
-  const {all,one,fmt}=H,now=Date.now(),DAY=864e5,U={};
+  const {all:_all,one:_one,fmt}=H;
+  const all=async(e,q)=>{try{return await _all(e,q)}catch(x){return[]}},one=async(e,q)=>{try{return await _one(e,q)}catch(x){return null}},now=Date.now(),DAY=864e5,U={};
   const pr=await all(env,'SELECT theme,fs,sort,favs,installed,last_seen FROM prefs');
   U.users=pr.length;U.withFav=0;U.favTotal=0;U.new1=U.new7=U.new30=U.act1=U.act7=U.act30=U.tracked=0;U.theme={};U.fs={};U.sort={};U.favs={};
-  const nuDay={};
+  const nuDay={},T0=fmt(now).slice(0,10),D7=fmt(now-6*DAY).slice(0,10),D30=fmt(now-29*DAY).slice(0,10);
   pr.forEach(r=>{
     const th=r.theme||'system',fz=String(r.fs==null?2:r.fs),so=r.sort||'rand';
     U.theme[th]=(U.theme[th]||0)+1;U.fs[fz]=(U.fs[fz]||0)+1;U.sort[so]=(U.sort[so]||0)+1;
     let f=[];try{f=JSON.parse(r.favs||'[]')}catch(e){}
     if(f.length){U.withFav++;U.favTotal+=f.length;f.forEach(n=>{U.favs[n]=(U.favs[n]||0)+1})}
     const ins=Number(r.installed)||0,ls=Number(r.last_seen)||0;
-    if(ins){const a=now-ins;if(a<=DAY)U.new1++;if(a<=7*DAY)U.new7++;if(a<=30*DAY)U.new30++;nuDay[fmt(ins).slice(0,10)]=(nuDay[fmt(ins).slice(0,10)]||0)+1}
-    if(ls){U.tracked++;const a=now-ls;if(a<=DAY)U.act1++;if(a<=7*DAY)U.act7++;if(a<=30*DAY)U.act30++}
+    if(ins){const k=fmt(ins).slice(0,10);if(k===T0)U.new1++;if(k>=D7)U.new7++;if(k>=D30)U.new30++;nuDay[k]=(nuDay[k]||0)+1}
+    if(ls){U.tracked++;const k=fmt(ls).slice(0,10);if(k===T0)U.act1++;if(k>=D7)U.act7++;if(k>=D30)U.act30++}
   });
   U.rat={};(await all(env,'SELECT business,SUM(stars) s,COUNT(*) n FROM reviews WHERE stars>0 GROUP BY business')).forEach(r=>{U.rat[r.business]=[r.s,r.n]});
   U.ver={};U.ver7={};U.verTotal=0;
-  (await all(env,'SELECT ver,last FROM devices')).forEach(r=>{const v=r.ver||'';if(!v)return;U.verTotal++;U.ver[v]=(U.ver[v]||0)+1;if(now-(Number(r.last)||0)<=7*DAY)U.ver7[v]=(U.ver7[v]||0)+1});
+  (await all(env,'SELECT ver,last FROM devices')).forEach(r=>{const v=r.ver||'';if(!v)return;U.verTotal++;U.ver[v]=(U.ver[v]||0)+1;if(r.last&&fmt(Number(r.last)).slice(0,10)>=D7)U.ver7[v]=(U.ver7[v]||0)+1});
   U.tap=(await all(env,'SELECT name n,SUM(c) c,SUM(w) w,SUM(m) m,SUM(s) s,SUM(c+w+m+s) t FROM taps GROUP BY name ORDER BY t DESC LIMIT 40'));
   U.lnko=(await all(env,'SELECT k,type t,SUM(cnt) n FROM link_opens GROUP BY k,type ORDER BY n DESC LIMIT 40'));
   U.catsB=(await all(env,'SELECT cat c,SUM(cnt) n FROM cat_views GROUP BY cat ORDER BY n DESC LIMIT 20'));
-  const ob=await one(env,'SELECT COALESCE(SUM(done),0) done,COALESCE(SUM(skip),0) skip FROM onboarding');U.onb={done:ob.done,skip:ob.skip};
+  const ob=(await one(env,'SELECT COALESCE(SUM(done),0) done,COALESCE(SUM(skip),0) skip FROM onboarding'))||{};U.onb={done:ob.done||0,skip:ob.skip||0};
   U.ntf=(await all(env,"SELECT nid i,MAX(title) t,SUM(cnt) n FROM notif_opens GROUP BY nid ORDER BY n DESC LIMIT 20"));
   U.ads2=(await all(env,'SELECT n,SUM(views) v,SUM(clicks) c FROM ad_stats GROUP BY n ORDER BY n'));
   U.topq=(await all(env,'SELECT q,cnt n FROM searches ORDER BY cnt DESC LIMIT 10'));
   U.nfq=(await all(env,'SELECT q,cnt n,noresult z FROM searches WHERE noresult>0 ORDER BY noresult DESC LIMIT 10'));
-  const sq=await one(env,'SELECT COALESCE(SUM(cnt),0) t,COALESCE(SUM(noresult),0) z FROM searches');U.sqTotal=sq.t;U.sqZero=sq.z;
+  const sq=(await one(env,'SELECT COALESCE(SUM(cnt),0) t,COALESCE(SUM(noresult),0) z FROM searches'))||{};U.sqTotal=sq.t||0;U.sqZero=sq.z||0;
   // الجلسات
   const ss=await all(env,'SELECT day,hour,dow,nw,ret,mins FROM sessions');
-  const d7=fmt(now-7*DAY).slice(0,10),d30=fmt(now-30*DAY).slice(0,10),hh=Array(24).fill(0),dw=Array(7).fill(0),byDay={};
+  const d7=D7,d30=D30,hh=Array(24).fill(0),dw=Array(7).fill(0),byDay={};
   let nw7=0,rn7=0,nw30=0,rn30=0,tot=0,mins=0;
   ss.forEach(r=>{const n=Number(r.nw)||0,t=Number(r.ret)||0;tot+=n+t;mins+=Number(r.mins)||0;
     if(r.hour>=0&&r.hour<24)hh[r.hour]+=n+t;if(r.dow>=0&&r.dow<7)dw[r.dow]+=n+t;
