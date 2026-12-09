@@ -532,7 +532,7 @@ const byName=(a,b)=>a.name.localeCompare(b.name,"ar"),sorters={name:byName,verf:
 var _rbT=0;function _idle(f){window.requestIdleCallback?requestIdleCallback(f,{timeout:250}):setTimeout(f,16)}
 function renderBusinesses(){const q=norm($("searchInput").value),so=$("sortSelect").value;if(so==="near"&&!NEAR)askNear();const SC=sqRanks($("searchInput").value)||new Map();$("emergency").hidden=!!q;$("mapSection").hidden=!!q||!cfOn("map_on");
 let l=list().filter(b=>(cat==="الكل"||b.cat===cat)&&(sub==="الكل"||b.sub===sub)&&hrsPass(b.hours)&&(!profF||norm(b.prof)===norm(profF))&&(!q||SC.get(b.name)>0));
-l.sort(so==="near"?(a,b)=>{const x=distOf(a),y=distOf(b);return x==null&&y==null?byName(a,b):x==null?1:y==null?-1:x-y||byName(a,b)}:(sorters[so]||sorters.def));l=[...l.filter(b=>b.st),...l.filter(b=>!b.st)];if(q)l.sort((a,b)=>Math.floor((SC.get(b.name)||0)/10)-Math.floor((SC.get(a.name)||0)/10));
+l.sort(so==="near"?(a,b)=>{const x=distOf(a),y=distOf(b);return x==null&&y==null?byName(a,b):x==null?1:y==null?-1:x-y||byName(a,b)}:(sorters[so]||sorters.def));if(so!=="def")l=[...l.filter(b=>b.st),...l.filter(b=>!b.st)];if(q)l.sort((a,b)=>Math.floor((SC.get(b.name)||0)/10)-Math.floor((SC.get(a.name)||0)/10));
 if(!q&&cf("branches_collapse","0")==="1"){const _sn=new Set;l=l.filter(b=>{if(!b.gk)return true;if(_sn.has(b.gk))return false;_sn.add(b.gk);return true})}
 if(q)logSearch($("searchInput").value,l.length);$("resultsTitle").textContent=q?`نتائج البحث (${l.length})`:profF?"المهنة: "+profF:cat==="الكل"?"صراوة بلدنا":sub!=="الكل"?cat+" › "+sub:cat;
 {const sb=$("shareSecBtn");if(sb)sb.hidden=!!q||!(profF||cat!=="الكل")}const _tk=_rbT=(_rbT|0)+1,_g=$("businessGrid");_g.innerHTML=l.slice(0,24).map(card).join("");if(l.length>24){let _i=24;const _st=()=>{if(_tk!==_rbT)return;_g.insertAdjacentHTML("beforeend",l.slice(_i,_i+60).map(card).join(""));_i+=60;if(_i<l.length)_idle(_st)};_idle(_st)}$("emptyState").hidden=l.length>0||!rows.length;
@@ -938,7 +938,7 @@ try{history.replaceState({p:"dir",n:""},"")}catch(e){}
 /* ===== ترتيب عشوائي + فلترة بالمهنة/القسم + جهات مشابهة + الإشعارات + منتقي الموقع ===== */
 let profF="",shufSeed=Math.random();
 const hsh=s=>{let h=2166136261;const t=s+shufSeed;for(let i=0;i<t.length;i++){h^=t.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0};
-sorters.rand=(a,b)=>hsh(a.name)-hsh(b.name);sorters.def=(a,b)=>(b.ver?1:0)-(a.ver?1:0)||hsh(a.name)-hsh(b.name)||byName(a,b);
+sorters.rand=(a,b)=>hsh(a.name)-hsh(b.name);const defRank=x=>x.st==="pin"?0:x.ver?1:x.st==="ad"?2:3;sorters.def=(a,b)=>defRank(a)-defRank(b)||hsh(a.name)-hsh(b.name)||byName(a,b);
 function applyFilter(c,s,p){$("searchInput").value="";cat=c||"الكل";sub=s||"الكل";profF=p||"";renderFilters();renderBusinesses();if(page!=="dir")go("dir");setTimeout(()=>{try{$("directory").scrollIntoView({behavior:"smooth",block:"start"})}catch(e){}},80)}
 function relHtml(b){if(!cfOn("related_on"))return"";const rmax=Math.min(12,Math.max(1,parseInt(cf("related_max","6"),10)||6)),L=list().filter(x=>x.name!==b.name);let r=b.prof?L.filter(x=>norm(x.prof)===norm(b.prof)):[],lab=b.prof,fp=b.prof,fc="",fs="";
 if(!r.length&&b.sub&&b.known){r=L.filter(x=>x.cat===b.cat&&x.sub===b.sub);lab=b.sub;fp="";fc=b.cat;fs=b.sub}
