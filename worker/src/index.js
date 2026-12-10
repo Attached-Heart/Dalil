@@ -461,6 +461,46 @@ async function aiSearch(env,req,ctx){
   return J({ok:1,ai:0,say:AI_NEAR,results:cand.slice(0,3).map(out)});
 }
 
+
+// ---------- صفحة مشاركة النشاط (معاينة الصورة في واتساب/فيسبوك) ----------
+// السوشيال ميديا لا تشغّل JavaScript، فلازم وسوم Open Graph تتولّد من الـ Worker لكل رابط (?i= كود · ?n= رقم · ?b= اسم)
+const hesc=v=>String(v==null?'':v).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+async function openPage(env,url){
+  const g=k=>String(url.searchParams.get(k)||'').trim();
+  const i=g('i').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,12),n=g('n').replace(/\D/g,'').slice(0,8),b=g('b').slice(0,100);
+  let r=null;
+  try{
+    await ensure(env);
+    const F='SELECT name,prof,cat,sub,address,details,img FROM businesses WHERE ';
+    if(i)r=await one(env,F+'lower(code)=?',i);
+    else if(n)r=await one(env,F+'rowid=?',Number(n));
+    else if(b)r=await one(env,F+'name=?',b);
+  }catch(e){}
+  const O=url.origin;
+  let title='صراوة بلدنا',desc='دليلك المحلي في مكان واحد',img=O+'/icons/icon-512.png';
+  if(r&&c(r.name)){
+    title=c(r.name)+(c(r.prof)?' - '+c(r.prof):'');
+    desc=[c(r.cat),c(r.address)&&('📍 '+c(r.address)),c(r.details,160)].filter(Boolean).join(' • ').slice(0,200)||'دليل صراوة بلدنا';
+    let im=c(r.img,500).split('|')[0].trim();
+    if(im){if(im.startsWith('//'))im='https:'+im;else if(im.startsWith('/'))im=O+im;
+      if(/^https?:\/\//i.test(im))img=im.replace(/^http:\/\//i,'https://')}
+  }
+  const T=hesc(title),D=hesc(desc),I=hesc(img),U=hesc(url.href);
+  const html='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#145a45"><title>'+T+'</title>'
+  +'<meta name="description" content="'+D+'"><meta property="og:type" content="website"><meta property="og:site_name" content="صراوة بلدنا"><meta property="og:locale" content="ar_AR"><meta property="og:title" content="'+T+'"><meta property="og:description" content="'+D+'"><meta property="og:image" content="'+I+'"><meta property="og:image:alt" content="'+T+'"><meta property="og:url" content="'+U+'">'
+  +'<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="'+T+'"><meta name="twitter:description" content="'+D+'"><meta name="twitter:image" content="'+I+'">'
+  +'<style>html,body{margin:0;background:#f5f8f3}noscript a{display:block;margin:40vh auto 0;width:max-content;padding:12px 22px;border-radius:12px;background:#145a45;color:#fff;font:700 16px Tahoma,Arial,sans-serif;text-decoration:none}</style></head>'
+  +'<body><noscript><a href="/">افتح الدليل</a></noscript><script>'+OPEN_JS+'</script></body></html>';
+  return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=300'}});
+}
+const OPEN_JS=`(function(){var q=new URLSearchParams(location.search),K=["i","n","b","s","c","p"],qs=new URLSearchParams(),k="dir",t="link";
+for(var j=0;j<K.length;j++){var v=(q.get(K[j])||"").trim();if(K[j]==="i"||K[j]==="s")v=v.toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,12);if(K[j]==="n")v=v.replace(/\\D/g,"").slice(0,8);if(K[j]==="p")v=v.toLowerCase();
+ if(v){qs.set(K[j],v);k=v;t=/^[inb]$/.test(K[j])?"id":/^[sc]$/.test(K[j])?"sec":"link";break}}
+var to="/"+(qs.toString()?"?"+qs.toString():"");
+try{var u=location.origin+"/api/",b=JSON.stringify({type:"linkopen",k:k.slice(0,60),t:t});
+ if(!(navigator.sendBeacon&&navigator.sendBeacon(u,new Blob([b],{type:"text/plain;charset=utf-8"}))))fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:b,keepalive:true}).catch(function(){})}catch(e){}
+location.replace(to);})();`;
+
 export default {
   async scheduled(ev,env,ctx){
     ctx.waitUntil((async()=>{
@@ -474,6 +514,8 @@ export default {
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers:CORS});
     const url=new URL(req.url);
     // الواجهة والـ API في مشروع واحد: كل مسارات الـ API تحت /api (والصور /photo)
+    // صفحة مشاركة الأنشطة: وسوم المعاينة (صورة/اسم النشاط) تتولّد هنا ثم تحوّل المستخدم للتطبيق
+    if(req.method==='GET'&&/^\/open(\.html)?\/?$/.test(url.pathname)&&env.DB){try{return await openPage(env,url)}catch(e){}}
     if(!/^\/(api(\/|$)|photo\/)/.test(url.pathname))return env.ASSETS?env.ASSETS.fetch(req):new Response('not found',{status:404});
     url.pathname=url.pathname.replace(/^\/api(?=\/|$)/,'')||'/';
     try{
