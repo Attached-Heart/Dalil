@@ -465,6 +465,27 @@ async function aiSearch(env,req,ctx){
 // ---------- صفحة مشاركة النشاط (معاينة الصورة في واتساب/فيسبوك) ----------
 // السوشيال ميديا لا تشغّل JavaScript، فلازم وسوم Open Graph تتولّد من الـ Worker لكل رابط (?i= كود · ?n= رقم · ?b= اسم)
 const hesc=v=>String(v==null?'':v).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+
+// صورة بديلة للنشاط بدون صورة: أيقونة مهنته (ثم القسم الفرعي ثم القسم). لو الأيقونة رابط صورة تُستخدم كما هي، ولو إيموجي نحوّله لـ PNG (واتساب/فيسبوك لا يقبلون إيموجي ولا SVG)
+async function iconImg(env,r){
+  try{
+    const q=async(sql,...b)=>{const x=await one(env,sql,...b);return x?c(Object.values(x)[0],300):''};
+    let ic='';
+    if(c(r.prof))ic=await q("SELECT prof_icon FROM categories WHERE prof=? AND prof_icon<>'' LIMIT 1",c(r.prof));
+    if(!ic&&c(r.sub))ic=await q("SELECT sub_icon FROM categories WHERE sec=? AND sub=? AND sub_icon<>'' LIMIT 1",c(r.cat),c(r.sub));
+    if(!ic&&c(r.cat))ic=await q("SELECT sec_icon FROM categories WHERE sec=? AND sec_icon<>'' LIMIT 1",c(r.cat));
+    ic=ic.trim();if(!ic)return'';
+    if(/^https?:\/\//i.test(ic))return ic;
+    const cps=Array.from(ic.replace(/\s+/g,'')).slice(0,12).map(ch=>ch.codePointAt(0).toString(16));
+    if(!cps.length||cps.some(x=>parseInt(x,16)<0x200))return'';
+    const base='https://cdn.jsdelivr.net/gh/googlefonts/noto-emoji@main/png/512/emoji_u';
+    for(const k of new Set([cps.filter(x=>x!=='fe0f').join('_'),cps.join('_')])){
+      const u=base+k+'.png';
+      try{const h=await fetch(u,{method:'HEAD',cf:{cacheTtl:86400,cacheEverything:true}});if(h.ok)return u}catch(e){}
+    }
+  }catch(e){}
+  return'';
+}
 async function openPage(env,url){
   const g=k=>String(url.searchParams.get(k)||'').trim();
   const i=g('i').toLowerCase().replace(/[^a-z0-9]/g,'').slice(0,12),n=g('n').replace(/\D/g,'').slice(0,8),b=g('b').slice(0,100);
@@ -484,6 +505,7 @@ async function openPage(env,url){
     let im=c(r.img,500).split('|')[0].trim();
     if(im){if(im.startsWith('//'))im='https:'+im;else if(im.startsWith('/'))im=O+im;
       if(/^https?:\/\//i.test(im))img=im.replace(/^http:\/\//i,'https://')}
+    if(img===O+'/icons/icon-512.png'){const pi=await iconImg(env,r);if(pi)img=pi}
   }
   const T=hesc(title),D=hesc(desc),I=hesc(img),U=hesc(url.href);
   const html='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#145a45"><title>'+T+'</title>'
