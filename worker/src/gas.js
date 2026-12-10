@@ -262,20 +262,29 @@ export async function handleGas(env,req,H){
       }
       // ----- تحويل رابط جوجل ماب (حتى المختصر) إلى إحداثيات -----
       case 'resolveLoc':{
-        const okHost=h=>/^(maps\.app\.goo\.gl|goo\.gl|([a-z0-9-]+\.)*google\.[a-z.]+)$/i.test(h);
-        const pick=t=>{t=String(t||'');try{t=decodeURIComponent(t)}catch(e){}
-          const m=t.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/)||t.match(/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/)||t.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d{1,3}\.\d+)(?:,|\+)\s*(-?\d{1,3}\.\d+)/i);
-          if(!m)return'';const la=+m[1],lo=+m[2];return Math.abs(la)<=90&&Math.abs(lo)<=180?la+', '+lo:''};
-        let u=String(b.url||'').trim().slice(0,600);if(!/^https?:\/\//i.test(u))u='https://'+u;
-        let found=pick(u);
-        for(let i=0;i<6&&!found;i++){
+        // يدعم الروابط الطويلة والمختصرة (maps.app.goo.gl / goo.gl/maps) حتى لو الرابط النهائي ما فيهوش إحداثيات صريحة (بيتقرأ من صفحة المكان)
+        const okHost=h=>/^(maps\.app\.goo\.gl|goo\.gl|g\.co|([a-z0-9-]+\.)*google\.[a-z.]+)$/i.test(h);
+        const R_URL=[/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/,/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/,/[?&](?:q|ll|sll|query|destination|daddr|center|markers)=(?:loc:)?(-?\d{1,3}\.\d+)(?:,|\+|%2C)\s*(-?\d{1,3}\.\d+)/i,/\/(?:place|search|dir)\/(-?\d{1,3}\.\d+),\+?(-?\d{1,3}\.\d+)/];
+        const R_BODY=[/[?&;](?:center|markers)=(?:[a-z:]+\|)?(-?\d{1,3}\.\d+)(?:,|%2C)(-?\d{1,3}\.\d+)/i,...R_URL,/\[null,null,(-?\d{1,3}\.\d{4,}),(-?\d{1,3}\.\d{4,})\]/];
+        const pick=(t,R)=>{t=String(t||'').replace(/&amp;/g,'&').replace(/\\u003d/gi,'=').replace(/\\u0026/gi,'&').replace(/\\x3d/gi,'=').replace(/\\x26/gi,'&');
+          let d=t;try{d=decodeURIComponent(t)}catch(e){}
+          for(const x of[t,d])for(const re of R){const m=x.match(re);if(m){const la=+m[1],lo=+m[2];if(Math.abs(la)<=90&&Math.abs(lo)<=180)return la+', '+lo}}
+          return''};
+        let u=String(b.url||'').trim();const um=u.match(/https?:\/\/[^\s]+/i);if(um)u=um[0];u=u.slice(0,600);if(!/^https?:\/\//i.test(u))u='https://'+u;
+        const HDR={'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36','Accept':'text/html,application/xhtml+xml','Accept-Language':'ar,en;q=0.8','Cookie':'CONSENT=YES+cb; SOCS=CAI'};
+        let found=pick(u,R_URL);
+        for(let i=0;i<8&&!found;i++){
           let h;try{h=new URL(u).hostname}catch(e){throw new Error('رابط غير صالح')}
           if(!okHost(h))throw new Error('الرابط ليس من خرائط جوجل');
-          const r=await fetch(u,{redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36','Accept-Language':'ar,en;q=0.8'}});
+          const r=await fetch(u,{redirect:'manual',headers:HDR,signal:AbortSignal.timeout(8000)});
           const lc=r.headers.get('Location');
-          if(lc){u=new URL(lc,u).href;found=pick(u);continue}
-          const txt=(await r.text()).slice(0,300000),m=txt.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+),\d+(?:\.\d+)?z/);
-          if(m)found=pick('@'+m[1]+','+m[2]);
+          if(lc){let nx=new URL(lc,u);
+            if(/^consent\./i.test(nx.hostname)&&nx.searchParams.get('continue'))nx=new URL(nx.searchParams.get('continue'));
+            u=nx.href;found=pick(u,R_URL);continue}
+          const txt=(await r.text()).slice(0,500000);
+          found=pick(txt,R_BODY);
+          if(!found){const mr=txt.match(/http-equiv=["']refresh["'][^>]*url=([^"'>\s]+)/i)||txt.match(/href=["'](https?:\/\/(?:www\.)?google\.[a-z.]+\/maps[^"']+)/i);
+            if(mr){u=new URL(mr[1].replace(/&amp;/g,'&'),u).href;found=pick(u,R_URL);continue}}
           break;
         }
         if(!found)throw new Error('تعذر استخراج الإحداثيات من الرابط — افتحه في المتصفح وانسخ الرابط الطويل، أو حدد الموقع على الخريطة');
