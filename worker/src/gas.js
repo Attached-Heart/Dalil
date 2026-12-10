@@ -9,7 +9,7 @@ const unb64u=s=>Uint8Array.from(atob(String(s).replace(/-/g,'+').replace(/_/g,'/
 const teq=(a,b)=>{a=String(a);b=String(b);if(a.length!==b.length)return false;let r=0;for(let i=0;i<a.length;i++)r|=a.charCodeAt(i)^b.charCodeAt(i);return r===0};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
-const MIN={all:1,stats:1,upload:1,chpass:1,save:1,linkBranches:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
+const MIN={all:1,stats:1,upload:1,chpass:1,save:1,resolveLoc:1,linkBranches:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
   adSet:2,bcSet:2,bcDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
   adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
 const ACT={save:'حفظ اسم',linkBranches:'ربط فروع',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
@@ -259,6 +259,27 @@ export async function handleGas(env,req,H){
         if(np.length<6)throw new Error('كلمة السر الجديدة لازم ٦ أحرف على الأقل');
         const ph=await hashPass(np);await run(env,'UPDATE admins SET ph=? WHERE u=?',ph,me.u);await logA(env,H,me,'تغيير كلمة السر','');
         return J({ok:1,token:await mkToken(env,me.u,ph)});
+      }
+      // ----- تحويل رابط جوجل ماب (حتى المختصر) إلى إحداثيات -----
+      case 'resolveLoc':{
+        const okHost=h=>/^(maps\.app\.goo\.gl|goo\.gl|([a-z0-9-]+\.)*google\.[a-z.]+)$/i.test(h);
+        const pick=t=>{t=String(t||'');try{t=decodeURIComponent(t)}catch(e){}
+          const m=t.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+)/)||t.match(/!3d(-?\d{1,3}\.\d+)!4d(-?\d{1,3}\.\d+)/)||t.match(/[?&](?:q|ll|query|destination|daddr|center)=(-?\d{1,3}\.\d+)(?:,|\+)\s*(-?\d{1,3}\.\d+)/i);
+          if(!m)return'';const la=+m[1],lo=+m[2];return Math.abs(la)<=90&&Math.abs(lo)<=180?la+', '+lo:''};
+        let u=String(b.url||'').trim().slice(0,600);if(!/^https?:\/\//i.test(u))u='https://'+u;
+        let found=pick(u);
+        for(let i=0;i<6&&!found;i++){
+          let h;try{h=new URL(u).hostname}catch(e){throw new Error('رابط غير صالح')}
+          if(!okHost(h))throw new Error('الرابط ليس من خرائط جوجل');
+          const r=await fetch(u,{redirect:'manual',headers:{'User-Agent':'Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36','Accept-Language':'ar,en;q=0.8'}});
+          const lc=r.headers.get('Location');
+          if(lc){u=new URL(lc,u).href;found=pick(u);continue}
+          const txt=(await r.text()).slice(0,300000),m=txt.match(/@(-?\d{1,3}\.\d+),(-?\d{1,3}\.\d+),\d+(?:\.\d+)?z/);
+          if(m)found=pick('@'+m[1]+','+m[2]);
+          break;
+        }
+        if(!found)throw new Error('تعذر استخراج الإحداثيات من الرابط — افتحه في المتصفح وانسخ الرابط الطويل، أو حدد الموقع على الخريطة');
+        return J({ok:1,loc:found});
       }
       // ----- الدليل -----
       case 'save':await saveBiz(env,H,+b.row||0,b.old,b.d||{});return done(c(b.d&&b.d.name));
