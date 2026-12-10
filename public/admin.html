@@ -737,11 +737,11 @@ noLoc(){S.f.loc="0";S.f.q="";S.f.cat="";go("dir")},
 locPick(){pickLoc($("f_loc").value,v=>{$("f_loc").value=v;$("locInfo").textContent="تم تحديد الموقع ✓"})},
 locClear(){$("f_loc").value="";$("locInfo").textContent=""},
  async locConv(){const el=$("f_loc"),v=el.value.trim(),inf=$("locInfo");if(!v){inf.textContent="الصق رابط جوجل ماب في الخانة أولًا";return}
-  const fmt=o=>(+o.lat.toFixed(7))+", "+(+o.lng.toFixed(7)),o=parseLoc(v);
-  if(o&&o.lat!=null){if(!/[a-z]/i.test(v)){inf.textContent="الموقع إحداثيات بالفعل ✓";return}el.value=fmt(o);inf.textContent="تم التحويل لإحداثيات ✓";return}
-  if(!/^(https?:\/\/|(www\.)?(google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps))/i.test(v)){inf.textContent="الصيغة غير مفهومة — الصق رابط جوجل ماب أو إحداثيات";return}
+  const mu=v.match(/https?:\/\/[^\s]+/i),uv=mu?mu[0]:v,fmt=o=>(+o.lat.toFixed(7))+", "+(+o.lng.toFixed(7)),o=parseLoc(uv);
+  if(o&&o.lat!=null){if(!/[a-z]/i.test(uv)){inf.textContent="الموقع إحداثيات بالفعل ✓";return}el.value=fmt(o);inf.textContent="تم التحويل لإحداثيات ✓";return}
+  if(!/^(https?:\/\/|(www\.)?(google\.[a-z.]+\/maps|maps\.google\.|maps\.app\.goo\.gl|goo\.gl\/maps))/i.test(uv)){inf.textContent="الصيغة غير مفهومة — الصق رابط جوجل ماب أو إحداثيات";return}
   inf.textContent="جارٍ قراءة الرابط…";
-  try{const r=await api("resolveLoc",{url:v},true);if(r&&r.loc){el.value=r.loc;inf.textContent="تم التحويل لإحداثيات ✓"}else inf.textContent="تعذر استخراج الإحداثيات"}
+  try{const r=await api("resolveLoc",{url:uv},true);if(r&&r.loc){el.value=r.loc;inf.textContent="تم التحويل لإحداثيات ✓"}else inf.textContent="تعذر استخراج الإحداثيات"}
   catch(e){inf.textContent=e.message==="إجراء غير معروف"?"الرابط مختصر: حدّث الـ Worker (gas.js) أو افتح الرابط في المتصفح وانسخ الطويل":e.message}},
 async catsInit(){await run(async()=>{S.d=await api("catsInit");render()},"تم إنشاء تبويب الأقسام ✓")},
 async catNew(b){const l=+b.dataset.l,T=ctree(),k=T[+b.dataset.c],s=l>2?k.subs[+b.dataset.s]:null;
