@@ -5,8 +5,8 @@ compatibility_date = "2025-01-01"
 [assets]
 directory = "./public"
 binding = "ASSETS"
-# الـ Worker يشتغل بس على /api و/photo، وباقي الصفحات بتتقدم مباشرة من فولدر public
-run_worker_first = ["/api/*", "/photo/*"]
+# الـ Worker يشتغل بس على /api و/photo و/open (صفحة معاينة المشاركة)، وباقي الصفحات بتتقدم مباشرة من فولدر public
+run_worker_first = ["/api/*", "/photo/*", "/open", "/open.html"]
 
 [vars]
 # رابط «النشر على الويب» للشيت (الجزء 2PACX... من رابط الـ CSV المنشور)
