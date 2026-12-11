@@ -89,7 +89,7 @@ async function sheetCsv(env){
 // ---------- الكتابة ----------
 async function adminPing(env,ctx,title,body){
   if(!env.NTFY_TOPIC)return;
-  ctx.waitUntil(fetch('https://ntfy.sh/'+encodeURIComponent(env.NTFY_TOPIC),{method:'POST',headers:{Title:encodeURIComponent(title).slice(0,200)},body:String(body).slice(0,500)}).catch(()=>{}));
+  ctx.waitUntil(fetch('https://ntfy.sh/'+encodeURIComponent(env.NTFY_TOPIC),{method:'POST',headers:{Title:encodeURIComponent(title).slice(0,200),Priority:'high',Tags:'bell'},body:String(body).slice(0,500)}).catch(()=>{}));
 }
 async function savePhoto(env,b64,origin){
   try{b64=String(b64||'');if(!b64||b64.length>700000)return'';
@@ -557,10 +557,6 @@ location.replace(to);})();`;
 export default {
   async scheduled(ev,env,ctx){
     ctx.waitUntil((async()=>{
-      // المزامنة الليلية تقدر توقفها من لوحة الإدارة (أدوات متقدمة ← المزامنة) لو بتعدّل من اللوحة مباشرة
-      const af=await one(env,"SELECT data FROM sync_state WHERE id='autosync'").catch(()=>null);
-      const r=(af&&af.data==='off')?{ok:true,rep:[]}:await syncSheet(env,'cron',{mode:'auto'});
-      if(!r.ok)await adminPing(env,ctx,'صراوة: فشل مزامنة الشيت',r.rep.filter(x=>x.err).map(x=>x.label+': '+x.err).join(' | '));
       try{await runBackup(env,mkH(),'تلقائي','cron')}catch(e){await adminPing(env,ctx,'صراوة: فشل النسخ الاحتياطي',String(e&&e.message||e))}})());
   },
   async fetch(req,env,ctx){

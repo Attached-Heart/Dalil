@@ -11,10 +11,10 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
 const MIN={all:1,stats:1,upload:1,chpass:1,save:1,resolveLoc:1,linkBranches:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
   adSet:2,bcSet:2,bcDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
-  adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3,photosMove:3};
+  adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
 const ACT={save:'حفظ اسم',linkBranches:'ربط فروع',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
   adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
-  adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',photosMove:'نقل صور إلى R2',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
+  adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
 
 // ---------- كلمات السر والجلسات ----------
 async function pbk(pass,salt){const k=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:100000},k,256))}
@@ -454,21 +454,8 @@ export async function handleGas(env,req,H){
       case 'bkStatus':{
         const fl=await all(env,'SELECT id,ts,kind,by,log,size FROM backups ORDER BY id DESC LIMIT 14'),l=fl[0];
         let lg=[];try{lg=l?JSON.parse(l.log||'[]'):[]}catch(e){}
-        return J({last:l?{ts:fmt(l.ts),kind:l.kind,by:l.by,log:lg}:null,trigger:true,photos:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n+(env.MEDIA?(await r2List(env)).length:0),r2:!!env.MEDIA,d1:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n,
+        return J({last:l?{ts:fmt(l.ts),kind:l.kind,by:l.by,log:lg}:null,trigger:true,photos:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n+(env.MEDIA?(await r2List(env)).length:0),
           files:fl.map(f=>({n:'نسخة '+fmt(f.ts),d:Math.round((f.size||0)*0.75/1024)+' KB • '+(f.kind||''),u:origin+'/api/gas?dl='+f.id+'&tk='+encodeURIComponent(b.t)}))});
-      }
-      case 'photosMove':{
-        if(!env.MEDIA)throw new Error('الـ bucket غير مربوط (binding MEDIA)');
-        const rows=await all(env,'SELECT id,ts,data FROM photos ORDER BY ts LIMIT 5');let moved=0;
-        for(const r of rows){
-          let pd=String(r.data||''),mime='image/jpeg';const bi=pd.indexOf('|');if(bi>0&&bi<30){mime=pd.slice(0,bi);pd=pd.slice(bi+1)}
-          await env.MEDIA.put('photo/'+r.id,Uint8Array.from(atob(pd),ch=>ch.charCodeAt(0)),{httpMetadata:{contentType:mime}});
-          if(!(await env.MEDIA.head('photo/'+r.id)))throw new Error('فشل التحقق من الصورة '+r.id.slice(0,8));
-          await run(env,'DELETE FROM photos WHERE id=?',r.id);moved++;
-        }
-        const left=(await one(env,'SELECT COUNT(*) AS n FROM photos')).n;
-        if(moved&&!left)await logA(env,H,me,ACT.photosMove,'اكتمل');
-        return J({ok:1,moved,remaining:left});
       }
       case 'bkRun':await runBackup(env,H,'يدوي',me.u);await logA(env,H,me,ACT.bkRun,'');return J({ok:1});
       case 'bkScan':case 'bkClean':{
