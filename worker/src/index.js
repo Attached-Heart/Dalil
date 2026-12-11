@@ -89,7 +89,7 @@ async function sheetCsv(env){
 // ---------- الكتابة ----------
 async function adminPing(env,ctx,title,body){
   if(!env.NTFY_TOPIC)return;
-  ctx.waitUntil(fetch('https://ntfy.sh/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:String(env.NTFY_TOPIC),title:String(title).slice(0,200),message:String(body).slice(0,500),priority:4,tags:['bell']})}).catch(()=>{}));
+  ctx.waitUntil(fetch('https://ntfy.sh/'+encodeURIComponent(env.NTFY_TOPIC),{method:'POST',headers:{Title:encodeURIComponent(title).slice(0,200),Priority:'high',Tags:'bell'},body:String(body).slice(0,500)}).catch(()=>{}));
 }
 async function savePhoto(env,b64,origin){
   try{b64=String(b64||'');if(!b64||b64.length>700000)return'';
