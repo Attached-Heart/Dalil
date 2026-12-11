@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin.html
+Disallow: /open
+
+Sitemap: https://dalil.sarawa1.workers.dev/sitemap.xml
