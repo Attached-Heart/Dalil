@@ -27,6 +27,11 @@ binding = "DB"
 database_name = "village-db"
 database_id = "0a1c95b2-b01a-448f-8fba-7b0355bb340b"
 
+# تخزين الوسائط (صور وفيديو) في R2 — الرفع الجديد يروح هنا، والصور القديمة تفضل تتقدم من D1
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "dalil-sarawa"
+
 # مساعد «اسأل الدليل» (Workers AI) — شغّال على الخطة المجانية
 [ai]
 binding = "AI"
