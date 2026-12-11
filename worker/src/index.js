@@ -162,14 +162,26 @@ async function post(env,req,ctx){
     if(t==='notif'){const id=c(d.i,40);if(!id)return T('error: bad id');await bump(env,'notif_opens',{day:D,nid:id},{cnt:1});await run(env,'UPDATE notif_opens SET title=? WHERE day=? AND nid=?',c(d.t,80),D,id);return T('ok')}
     if(t==='prefs_set'){const e=await prefsSet(env,d);return e?T(e):J({ok:1})}
     if(t==='review'||t==='delete_review'){
-      const key=await hid(d.uid),dv=String(d.dv||'').length>=8?await hid(d.dv):'',biz=c(d.business,100);
+      // بصمة الجهاز: hex بطول 16–32 (من Android.deviceId). لو REVIEWS_NEED_DEVICE=0 يرجع السلوك القديم
+      const dvRaw=String(d.dv||'').trim().toLowerCase(),dvOk=/^[a-f0-9]{16,32}$/.test(dvRaw);
+      if(t==='review'&&env.REVIEWS_NEED_DEVICE!=='0'&&!dvOk)return T('error: bad device');
+      const key=await hid(d.uid),dv=dvOk?await hid(dvRaw):'',biz=c(d.business,100);
+      if(t==='review'){
+        if(!biz)return T('error: bad review');
+        const ip=req.headers.get('CF-Connecting-IP')||'';
+        if(await revLimited(env,ctx,[[dv?'d'+dv:key?'u'+key:'',15,40],[ip?'i'+await hid(ip):'',100,300]]))return T('error: bad limit');
+        // النشاط لازم يكون موجود في الدليل (لو الجدول فاضي لسه ما اتزامنش نتجاوز الفحص)
+        const bn=await one(env,'SELECT COUNT(*) AS n FROM businesses');
+        if(bn&&bn.n>0&&!await one(env,'SELECT 1 AS x FROM businesses WHERE TRIM(name)=?',biz))return T('error: bad business');
+        if(BAD_LINK.test(String(d.comment||'')+' '+String(d.name||'')))return T('error: bad link');
+      }
       let old=null;
       if(biz&&(key||dv))old=await one(env,"SELECT rowid AS _id,* FROM reviews WHERE business=?1 AND ((?2<>'' AND uid=?2) OR (?3<>'' AND dev=?3))",biz,key,dv);
       if(t==='delete_review'){if(old)await run(env,'DELETE FROM reviews WHERE rowid=?',old._id);return T('ok')}
       const st=Math.round(Number(d.stars));if(!(st>=1&&st<=5)||!d.business)return T('error: bad review');
       const nm=c(d.name,30),cm=c(d.comment,200),ap=(!old||c(old.comment)!==cm)?'':c(old.approved);
       if(old)await run(env,'UPDATE reviews SET ts=?,stars=?,name=?,comment=?,approved=?,uid=?,dev=? WHERE rowid=?',Date.now(),st,nm,cm,ap,key||old.uid,dv||old.dev,old._id);
-      else await run(env,'INSERT INTO reviews(ts,business,stars,name,comment,approved,uid,dev) VALUES(?,?,?,?,?,?,?,?)',Date.now(),biz,st,nm,cm,'',key,dv);
+      else await run(env,"INSERT INTO reviews(ts,business,stars,name,comment,approved,uid,dev) SELECT ?1,?2,?3,?4,?5,'',?6,?7 WHERE NOT EXISTS(SELECT 1 FROM reviews WHERE business=?2 AND ((?6<>'' AND uid=?6) OR (?7<>'' AND dev=?7)))",Date.now(),biz,st,nm,cm,key,dv);
       await adminPing(env,ctx,'صراوة: '+(old?'تعديل تعليق/تقييم':'تعليق/تقييم جديد'),biz+' • '+st+'★'+(nm?' • '+nm:'')+(cm?' • '+cm:''));
       return T('ok');
     }
@@ -412,6 +424,24 @@ async function aiData(env){
   const cats=(await all(env,"SELECT DISTINCT sec FROM categories WHERE sec<>'' LIMIT 60")).map(r=>c(r.sec,40)).filter(Boolean);
   aiCache={rows,cats};aiCacheAt=now;return aiCache;
 }
+// حد التقييمات: لكل بصمة جهاز 15 تقييم/ساعة و40/يوم، ولكل IP 100/ساعة و300/يوم (محفوظ في D1)
+let revReady=null;
+async function revLimited(env,ctx,rules){
+  if(!revReady)revReady=env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS rev_limits(k TEXT,ts INTEGER)'),env.DB.prepare('CREATE INDEX IF NOT EXISTS ix_rev_limits ON rev_limits(k,ts)')]).catch(e=>{revReady=null;throw e});
+  await revReady;
+  const now=Date.now();
+  for(const [k,hMax,dMax] of rules){
+    if(!k)continue;
+    const h=await one(env,'SELECT COUNT(*) AS n FROM rev_limits WHERE k=? AND ts>?',k,now-3600000);
+    if(h&&h.n>=hMax)return true;
+    const dd=await one(env,'SELECT COUNT(*) AS n FROM rev_limits WHERE k=? AND ts>?',k,now-86400000);
+    if(dd&&dd.n>=dMax)return true;
+  }
+  for(const [k] of rules)if(k)await run(env,'INSERT INTO rev_limits(k,ts) VALUES(?,?)',k,now);
+  if(Math.random()<.05)ctx.waitUntil(run(env,'DELETE FROM rev_limits WHERE ts<?',now-86400000).catch(()=>{}));
+  return false;
+}
+const BAD_LINK=/(https?:\/\/|www\.|\b[a-z0-9-]{2,}\.(com|net|org|info|xyz|me|cc|ly|link|top|site|online)\b|\bt\.me\b|\bwa\.me\b)/i;
 // حد الاستخدام: 20 طلب في الساعة لكل جهاز (محفوظ في D1)
 async function aiLimited(env,ctx,key){
   if(!aiReady)aiReady=env.DB.batch([env.DB.prepare('CREATE TABLE IF NOT EXISTS ai_limits(k TEXT,ts INTEGER)'),env.DB.prepare('CREATE INDEX IF NOT EXISTS ix_ai_limits ON ai_limits(k,ts)')]).catch(e=>{aiReady=null;throw e});
