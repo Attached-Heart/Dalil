@@ -15,6 +15,8 @@ SHEET_PUB = "2PACX-1vRbA3E4WP9rCzjVQNkpKao6CZAZux9-ZSSTiDB3-L7Bqu_fV4e7fMWvtKYqx
 SHEET_GIDS = "businesses=1447951354,categories=1496326143,settings=203449551,updates=803711540,notifications=1290113431"
 # بديل: SHEET_ID (الجزء بين /d/ و /edit) لو الشيت مشارك «أي شخص معه الرابط» بدل النشر على الويب
 SHEET_ID = ""
+# "1" = التقييم يتطلب بصمة الجهاز (تطبيق الأندرويد فقط)، "0" = المتصفح يقيّم برضه (بصمة الجهاز تُستخدم لو موجودة)
+REVIEWS_NEED_DEVICE = "0"
 
 [triggers]
 # مزامنة تلقائية كل 24 ساعة الساعة 01:00 UTC (حوالي 3 الفجر بتوقيت القاهرة)
