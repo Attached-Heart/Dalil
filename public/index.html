@@ -564,19 +564,20 @@ async function post(body){if(busy)throw new Error("busy");if(!FORM_URL)throw new
 busy=true;$("wait").hidden=false;const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),30000);
 try{const r=await fetch(FORM_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),signal:ac.signal});if((await r.text()).trim()!=="ok")throw new Error("srv")}
 finally{clearTimeout(tm);busy=false;$("wait").hidden=true}}
-const sendErr=e=>e&&e.message==="busy"?"":"تعذر الإرسال، تأكد من الإنترنت وحاول مرة أخرى.";
+const REJMSG={"error: bad device":"التقييم والتعليق متاحان من تطبيق الأندرويد فقط (يتطلب بصمة الجهاز).","error: bad limit":"وصلت للحد الأقصى من التقييمات، حاول لاحقًا.","error: bad business":"هذا النشاط غير موجود في الدليل.","error: bad link":"ممنوع وضع روابط في الاسم أو التعليق."};
+const sendErr=e=>e&&e.message==="busy"?"":e&&e.message==="rej"&&REJMSG[e.srv]?REJMSG[e.srv]:"تعذر الإرسال، تأكد من الإنترنت وحاول مرة أخرى.";
 /* ===== طابور الإرسال دون اتصال: تقييم / اقتراح / شكوى / بلاغ ===== */
 let Q=[];try{Q=JSON.parse(ls.get("sb_q")||"[]");if(!Array.isArray(Q))Q=[]}catch(e){Q=[]}
 const saveQ=()=>ls.set("sb_q",JSON.stringify(Q));
 async function rawPost(body){const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),25000);
 try{const r=await fetch(FORM_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),signal:ac.signal});const t=(await r.text()).trim();
-if(t!=="ok"){const e=new Error("srv");e.perm=t.indexOf("error: bad")===0;throw e}}finally{clearTimeout(tm)}}
-let flushP=null;
+if(t!=="ok"){const e=new Error("srv");e.perm=t.indexOf("error: bad")===0;e.msg=t;throw e}}finally{clearTimeout(tm)}}
+const REJ={};let flushP=null;
 function flush(){if(flushP)return flushP;if(!FORM_URL||!Q.length)return Promise.resolve();
 flushP=(async()=>{let sent=0;
 while(Q.length){if(navigator.onLine===false)break;const it=Q[0];
 try{await rawPost(it.b);Q.shift();sent++;saveQ()}
-catch(e){if(e.perm){Q.shift();saveQ();continue}it.n=(it.n||0)+1;if(it.n>=12)Q.shift();saveQ();break}}
+catch(e){if(e.perm){REJ[it.b.cid]=e.msg||"";Q.shift();saveQ();continue}it.n=(it.n||0)+1;if(it.n>=12)Q.shift();saveQ();break}}
 if(sent){loadInbox();loadReviews()}})().finally(()=>{flushP=null;if(typeof renderInbox==="function"&&page==="fb")renderInbox()});
 return flushP}
 /* يحفظ الطلب على الجهاز أولًا ثم يحاول إرساله؛ يرجع true لو وصل فعلًا */
@@ -586,6 +587,7 @@ if(body.type==="review"||body.type==="delete_review")Q=Q.filter(q=>!((q.b.type==
 Q.push({b:body,n:0,t:Date.now()});if(Q.length>50)Q.shift();saveQ();
 const show=navigator.onLine!==false;if(show)$("wait").hidden=false;
 try{await flush()}finally{$("wait").hidden=true}
+if(REJ[body.cid]!==undefined){const m=REJ[body.cid];delete REJ[body.cid];const e=new Error("rej");e.srv=m;throw e}
 return !Q.some(q=>q.b.cid===body.cid)}finally{busy=false}}
 const OFFMSG="حُفظ على جهازك وسيُرسل تلقائيًا عند عودة الإنترنت ✓";
 window.addEventListener("online",()=>flush());
@@ -871,17 +873,17 @@ try{const sent=await submit(Object.assign({type:"feedback",uid:uid},Object.fromE
 ["dir","add","more"].forEach(k=>$("tab-"+k).addEventListener("click",()=>go(k)));
 $("shareApp").addEventListener("click",()=>{const t="حمّل تطبيق "+appName()+"، دليل خدمات القرية في مكان واحد."+(appLk()?"\n"+appLk():"");if(window.Android&&Android.shareApk){toast("جاري تجهيز ملف التطبيق…");Android.shareApk(t)}else shareText(t)});
 $("year").textContent=new Date().getFullYear();
-async function getText(u){const r=await fetch(u);if(!r.ok)throw new Error("http");return r.text()}
+async function getText(u){const r=await fetch(u);if(!r.ok)throw new Error("http");window.__fromCache=r.headers.get("X-From-Cache")==="1";return r.text()}
 /* حالة عدم الاتصال: آخر نسخة محفوظة + متى حُفظت، وتحديث تلقائي عند رجوع الاتصال */
-function agoAr(t){const U=(n,a,b,c)=>n===1?"منذ "+a:n===2?"منذ "+b:n<=10?"منذ "+n+" "+c:"منذ "+n+" "+a,m=Math.max(0,Math.round((Date.now()-t)/6e4));if(m<2)return"قبل لحظات";if(m<60)return U(m,"دقيقة","دقيقتين","دقائق");const h=Math.round(m/60);if(h<24)return U(h,"ساعة","ساعتين","ساعات");return U(Math.round(h/24),"يوم","يومين","أيام")}
+function agoAr(t){const U=(n,a,b,c)=>n===1?"منذ "+a:n===2?"منذ "+b:n<=10?"منذ "+n+" "+c:"منذ "+n+" "+a,m=Math.max(0,Math.round((Date.now()-t)/6e4));if(m<2)return"قبل لحظات";if(m<60)return U(m,"دقيقة","دقيقتين","دقائق");const h=Math.floor(m/60);if(h<24)return U(h,"ساعة","ساعتين","ساعات");const d=Math.floor(h/24);if(d<7)return U(d,"يوم","يومين","أيام");if(d<30)return U(Math.floor(d/7),"أسبوع","أسبوعين","أسابيع");if(d<365)return U(Math.floor(d/30),"شهر","شهرين","شهور");return U(Math.floor(d/365),"سنة","سنتين","سنوات")}
 function offNote(){const t=+ls.get("sb_rows_at")||0;return(navigator.onLine===false?"أنت غير متصل بالإنترنت. ":"")+"تعرض آخر نسخة محفوظة"+(t?" (تم حفظها "+agoAr(t)+")":"")+"."}
 window.addEventListener("offline",()=>{if(!rows.length)return;note=offNote();const e=$("statusNote");if(e)e.textContent=note});
 window.addEventListener("online",()=>{note="";const e=$("statusNote");if(e)e.textContent=rows.length?"":"جاري تحميل الدليل…";loadSheet(false);loadReviews()});
 async function loadSheet(manual){if(!SHEET_URL)return;if(manual)topMsg("جاري التحديث…","load");
 try{let t;try{t=await getText(SHEET_URL+(manual?"?fresh="+Date.now():""))}catch(e){t=await getText(SHEET_URL)}
 if(/^\s*<(!doctype|html)/i.test(t))throw new Error("data");const d=mapRows(t);if(!d.length)throw new Error("data");
-setAds(mapAds(t));rows=d;if(navigator.onLine===false)note=offNote();else{note="";ls.set("sb_rows_at",String(Date.now()))}ls.set("sb_rows",JSON.stringify(d));renderFilters();renderBusinesses();if(page==="det")drawDet(curDet);if(page==="map")drawMap(false);setTimeout(precacheImgs,12000);if(manual)topMsg("تم تحديث البيانات ✓","ok")}
-catch(e){const bad=e&&(e.message==="data"||e.message==="http");if(rows.length){note=offNote();renderBusinesses()}
+setAds(mapAds(t));rows=d;const stl=navigator.onLine===false||window.__fromCache;if(stl)note=offNote();else{note="";ls.set("sb_rows_at",String(Date.now()))}try{offBanner(stl)}catch(_){}ls.set("sb_rows",JSON.stringify(d));renderFilters();renderBusinesses();if(page==="det")drawDet(curDet);if(page==="map")drawMap(false);setTimeout(precacheImgs,12000);if(manual)topMsg("تم تحديث البيانات ✓","ok")}
+catch(e){const bad=e&&(e.message==="data"||e.message==="http");try{offBanner(true)}catch(_){}if(rows.length){note=offNote();renderBusinesses()}
 if(manual)topMsg("فشل التحديث: "+(bad?"الدليل غير متاح حاليًا، حاول بعد قليل":"تأكد من اتصالك بالإنترنت وحاول مرة أخرى"),"err",3500)}
 }
 function loadReviews(){if(!FORM_URL)return;fetch(FORM_URL+(FORM_URL.includes("?")?"&":"?")+"t="+Date.now()).then(r=>r.json()).then(d=>{if(d&&typeof d.__views==="object"){viewsOn=true;views=d.__views;ls.set("sb_views",JSON.stringify(views))}delete d.__views;if(Array.isArray(d.__upd))setUpd(d.__upd);delete d.__upd;if(Array.isArray(d.__cats)&&d.__cats.length){ls.set("sb_cats2",JSON.stringify(d.__cats));applyCats(d.__cats)}delete d.__cats;if(d.__cfg&&typeof d.__cfg==="object"){CFG=d.__cfg;ls.set("sb_cfg",JSON.stringify(CFG));applyCfg();if(window.onbGo)window.onbGo()}delete d.__cfg;if(Array.isArray(d.__bc)){BC=d.__bc;ls.set("sb_bc",JSON.stringify(BC));updDot()}delete d.__bc;reviews=d;saveRev();renderBusinesses();if(page==="det")drawDet(curDet)}).catch(()=>{})}
@@ -1734,4 +1736,16 @@ function sy(){return window.pageYOffset||document.documentElement.scrollTop||0}
 function upd(){tk=false;var v=sy()>500;if(v!==on){on=v;b.classList.toggle("show",v)}}
 window.addEventListener("scroll",function(){if(!tk){tk=true;requestAnimationFrame(upd)}},{passive:true});
 b.addEventListener("click",function(){var rm=window.matchMedia&&matchMedia("(prefers-reduced-motion:reduce)").matches;try{window.scrollTo({top:0,behavior:rm?"auto":"smooth"})}catch(e){window.scrollTo(0,0)}});
-upd()})();</script></body></html>
+upd()})();</script><style>#offBar{position:sticky;z-index:19;background:#fff3cd;color:#5c4300;border-bottom:1px solid #f0d98a;padding:8px 14px;font-size:calc(13px*var(--fs,1));font-weight:700;text-align:center;line-height:1.7}#offBar[hidden]{display:none}</style><script>(function(){
+var el=document.createElement("div");el.id="offBar";el.setAttribute("role","status");el.setAttribute("aria-live","polite");el.hidden=true;
+var tb=document.querySelector(".topbar");if(tb&&tb.parentNode)tb.parentNode.insertBefore(el,tb.nextSibling);else document.body.insertBefore(el,document.body.firstChild);
+var forced=false;
+function msg(){var t=0,has=false;try{t=+ls.get("sb_rows_at")||0}catch(e){}try{has=rows.length>0}catch(e){}
+if(!has)return"📡 لا يوجد اتصال بالإنترنت، ولا توجد بيانات محفوظة بعد. اتصل بالإنترنت مرة واحدة لتحميل الدليل.";
+if(!t)return"📡 لا يوجد اتصال بالإنترنت — تعرض آخر نسخة محفوظة من البيانات (وقت آخر تحديث غير معروف).";
+return"📡 لا يوجد اتصال بالإنترنت — تعرض آخر نسخة محفوظة. آخر تحديث للبيانات: "+agoAr(t)}
+function upd(){var off=forced||navigator.onLine===false;el.hidden=!off;if(off){el.textContent=msg();el.style.top=(tb?tb.offsetHeight:0)+"px"}}
+window.offBanner=function(v){forced=!!v;upd()};
+window.addEventListener("offline",upd);window.addEventListener("online",function(){forced=false;upd()});window.addEventListener("resize",upd);
+setInterval(upd,60000);upd();
+})();</script></body></html>

@@ -8,6 +8,8 @@ const HOME=SCOPE+'index.html';
 const TILE_HOSTS=['tile.openstreetmap.org','server.arcgisonline.com'];
 // المتصفح يرفض (ERR_FAILED) أي ردّ redirected على طلب تنقّل، فنعيد تغليف الردّ بدون علامة التحويل
 function clean(r){return r&&r.redirected?new Response(r.body,{status:r.status,statusText:r.statusText,headers:r.headers}):r}
+// يعلّم الرد القادم من الكاش (عشان التطبيق يعرف إن البيانات قديمة ويعرض تنبيه «غير متصل» مع وقت آخر تحديث)
+function stale(m){if(!m)return m;const h=new Headers(m.headers);h.set('X-From-Cache','1');return new Response(m.body,{status:m.status,statusText:m.statusText,headers:h})}
 // مفتاح الكاش: بدون بارامترات كسر الكاش (fresh / t)
 function nk(u){const k=new URL(u.href);k.searchParams.delete('fresh');k.searchParams.delete('t');k.hash='';return k.href}
 function trim(name,max){if(Math.random()>0.05)return;caches.open(name).then(c=>c.keys().then(k=>{if(k.length>max)return Promise.all(k.slice(0,k.length-max).map(x=>c.delete(x)))})).catch(()=>{})}
@@ -21,8 +23,8 @@ function swr(e,key,fallbackKey){
 function netFirst(r,key,cacheName,maxItems){
   return fetch(r).then(x=>{
     if(x&&x.ok){const c=x.clone();caches.open(cacheName).then(h=>h.put(key,c));if(maxItems)trim(cacheName,maxItems);return x}
-    return caches.match(key).then(m=>m||x)
-  }).catch(()=>caches.match(key).then(m=>m||new Response('',{status:503})));
+    return caches.match(key).then(m=>m?stale(m):x)
+  }).catch(()=>caches.match(key).then(m=>m?stale(m):new Response('',{status:503})));
 }
 // الكاش أولًا (للخريطة)، ولو مش موجود نجيبه من الشبكة ونحفظه
 function cacheFirst(r,cacheName,maxItems){
@@ -38,7 +40,7 @@ self.addEventListener('fetch',e=>{
     // صور الأنشطة: من الشبكة ومحفوظة للأوفلاين
     if(u.pathname.startsWith('/photo/')){e.respondWith(netFirst(r,u.href,RT,300));return}
     // تحديث يدوي (?fresh=...): من الشبكة مباشرة، ونحفظ النتيجة تحت الرابط الأساسي، ولو مفيش نت نرجع النسخة المحفوظة
-    if(u.searchParams.has('fresh')){const k=nk(u);e.respondWith(fetch(r).then(x=>{if(x&&x.ok){const c=x.clone();caches.open(V).then(h=>h.put(k,c))}return x}).catch(()=>caches.match(k).then(m=>m||Response.error())));return}
+    if(u.searchParams.has('fresh')){const k=nk(u);e.respondWith(fetch(r).then(x=>{if(x&&x.ok){const c=x.clone();caches.open(V).then(h=>h.put(k,c))}return x}).catch(()=>caches.match(k).then(m=>m?stale(m):Response.error())));return}
     // الصفحة الرئيسية (حتى لو فيها ?i= أو ?s= من روابط المشاركة): نفس الملف المحفوظ
     if(r.mode==='navigate'&&(u.pathname==='/'||u.pathname==='/index.html')){e.respondWith(swr(e,SCOPE,HOME));return}
     // sw.js نفسه يتحدّث من المتصفح، ولوحة الإدارة والمعاينة دائمًا من الشبكة
