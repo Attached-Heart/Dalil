@@ -95,6 +95,7 @@ async function savePhoto(env,b64,origin){
   try{b64=String(b64||'');if(!b64||b64.length>700000)return'';
     const h=atob(b64.slice(0,8));if(h.charCodeAt(0)!==0xFF||h.charCodeAt(1)!==0xD8)return'';
     const id=crypto.randomUUID().replace(/-/g,'');
+    if(env.MEDIA){await env.MEDIA.put('photo/'+id,Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0)),{httpMetadata:{contentType:'image/jpeg'}});return origin+'/photo/'+id}
     await run(env,'INSERT INTO photos(id,ts,data) VALUES(?,?,?)',id,Date.now(),b64);
     return origin+'/photo/'+id;
   }catch(e){return''}
@@ -586,7 +587,19 @@ export default {
         return res;
       }
       if(url.pathname.startsWith('/photo/')){
-        const r=await one(env,'SELECT data FROM photos WHERE id=?',url.pathname.slice(7));
+        const pid=url.pathname.slice(7);
+        // R2 أولًا (دعم Range عشان الفيديو)، وبعدها D1 للصور القديمة
+        if(env.MEDIA&&/^[0-9a-f]{32}$/.test(pid)){
+          const hasR=req.headers.has('Range'),o=await env.MEDIA.get('photo/'+pid,hasR?{range:req.headers}:undefined);
+          if(o){
+            const h=new Headers(CORS);o.writeHttpMetadata(h);h.set('Cache-Control','public, max-age=31536000, immutable');h.set('Accept-Ranges','bytes');h.set('ETag',o.httpEtag);
+            let st=200;
+            if(hasR&&o.range){st=206;const g=o.range,off=g.offset!==undefined?g.offset:(g.suffix!==undefined?o.size-g.suffix:0),len=g.length!==undefined?g.length:(o.size-off);h.set('Content-Range','bytes '+off+'-'+(off+len-1)+'/'+o.size);h.set('Content-Length',String(len))}
+            else h.set('Content-Length',String(o.size));
+            return new Response(o.body,{status:st,headers:h});
+          }
+        }
+        const r=await one(env,'SELECT data FROM photos WHERE id=?',pid);
         if(!r)return new Response('not found',{status:404,headers:CORS});
         let pd=r.data,mime='image/jpeg';const bi=pd.indexOf('|');if(bi>0&&bi<30){mime=pd.slice(0,bi);pd=pd.slice(bi+1)}
         const bin=Uint8Array.from(atob(pd),ch=>ch.charCodeAt(0));

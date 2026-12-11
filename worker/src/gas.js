@@ -11,10 +11,10 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const RK={mod:1,admin:2,owner:3};
 const MIN={all:1,stats:1,upload:1,chpass:1,save:1,resolveLoc:1,linkBranches:1,ver:1,del:1,setSt:1,dirMerge:1,reqDecision:1,revSet:1,repSet:1,fbSet:1,fbReply:1,dupIgn:1,notifyKey:1,
   adSet:2,bcSet:2,bcDel:2,cfgSet:2,catsInit:2,catAdd:2,catRename:2,catDel:2,sumNow:2,sumTrigger:2,
-  adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3};
+  adminSet:3,adminDel:3,syncGet:3,syncAuto:3,log:3,bkStatus:3,bkRun:3,bkScan:3,bkClean:3,bkTrigger:3,photosMove:3};
 const ACT={save:'حفظ اسم',linkBranches:'ربط فروع',ver:'توثيق',del:'حذف اسم',setSt:'تغيير حالة بطاقة',dirMerge:'دمج أسماء',reqDecision:'قرار على طلب',revSet:'تقييم/تعليق',repSet:'بلاغ',fbSet:'رسالة',fbReply:'رد على رسالة',
   adSet:'إعلان',bcSet:'إشعار للمستخدمين',bcDel:'حذف إشعار',cfgSet:'إعدادات التطبيق',catsInit:'إنشاء الأقسام',catAdd:'إضافة قسم',catRename:'تعديل قسم',catDel:'حذف قسم',
-  adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
+  adminSet:'مشرف',adminDel:'حذف مشرف',chpass:'تغيير كلمة السر',bkRun:'نسخة احتياطية',bkClean:'حذف صور غير مستخدمة',photosMove:'نقل صور إلى R2',upload:'رفع ملف',dupIgn:'تجاهل مكرر'};
 
 // ---------- كلمات السر والجلسات ----------
 async function pbk(pass,salt){const k=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveBits']);return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt,iterations:100000},k,256))}
@@ -58,11 +58,21 @@ async function auth(env,H,tk){
   }catch(e){return null}
 }
 export const authToken=(env,H,tk)=>auth(env,H,tk);
-async function login(env,H,b){
+// حماية من تخمين كلمات السر: 8 محاولات فاشلة / 15 دقيقة لكل IP، و30 لكل اسم مستخدم
+let lfReady=null;
+async function lfInit(env,H){if(!lfReady)lfReady=H.run(env,'CREATE TABLE IF NOT EXISTS login_fails(k TEXT,ts INTEGER)').then(()=>H.run(env,'CREATE INDEX IF NOT EXISTS ix_login_fails ON login_fails(k,ts)')).catch(e=>{lfReady=null;throw e});return lfReady}
+async function loginBlocked(env,H,ip,u){await lfInit(env,H);const from=Date.now()-9e5;
+  if(ip){const a=await H.one(env,'SELECT COUNT(*) AS n FROM login_fails WHERE k=? AND ts>?','i'+ip,from);if(a&&a.n>=8)return true}
+  if(u){const b=await H.one(env,'SELECT COUNT(*) AS n FROM login_fails WHERE k=? AND ts>?','u'+u,from);if(b&&b.n>=30)return true}
+  return false}
+async function loginFail(env,H,ip,u){try{await lfInit(env,H);const now=Date.now();if(ip)await H.run(env,'INSERT INTO login_fails(k,ts) VALUES(?,?)','i'+ip,now);if(u)await H.run(env,'INSERT INTO login_fails(k,ts) VALUES(?,?)','u'+u,now);
+  if(Math.random()<.05)await H.run(env,'DELETE FROM login_fails WHERE ts<?',now-36e5)}catch(e){}}
+async function login(env,H,b,ip){
   if(!env.ADMIN_TOKEN)return {err:'ADMIN_TOKEN غير مضبوط في الـ Worker (wrangler secret put ADMIN_TOKEN)'};
+  if(await loginBlocked(env,H,ip,String(b.u||'').trim().toLowerCase().slice(0,30))){await sleep(700);return {err:'محاولات كثيرة خاطئة. جرّب بعد 15 دقيقة.'}}
   let u=String(b.u||'').trim().toLowerCase();const p=String(b.p||'');
   if(!u&&env.ADMIN_TOKEN&&teq(p,env.ADMIN_TOKEN))u='owner'; // مفتاح الإدارة وحده = دخول المالك
-  if(!/^[a-z0-9_.-]{3,30}$/.test(u)||!p){await sleep(400);return {err:'اسم المستخدم أو كلمة السر غير صحيحة'}}
+  if(!/^[a-z0-9_.-]{3,30}$/.test(u)||!p){await loginFail(env,H,ip,u);await sleep(400);return {err:'اسم المستخدم أو كلمة السر غير صحيحة'}}
   let r=await H.one(env,'SELECT * FROM admins WHERE u=?',u);
   const cnt=(await H.one(env,'SELECT COUNT(*) AS n FROM admins')).n;
   const master=teq(p,env.ADMIN_TOKEN);
@@ -72,7 +82,7 @@ async function login(env,H,b){
     if(r)await H.run(env,"UPDATE admins SET ph=?,r='owner',active=1 WHERE u=?",ph,u);
     else await H.run(env,"INSERT INTO admins(u,n,r,active,ph,ts) VALUES(?,?,?,?,?,?)",u,u==='owner'?'المالك':u,'owner',1,ph,Date.now());
     r=await H.one(env,'SELECT * FROM admins WHERE u=?',u);
-  }else if(!r||!r.active||!(await checkPass(p,r.ph))){await sleep(700);return {err:'اسم المستخدم أو كلمة السر غير صحيحة'}}
+  }else if(!r||!r.active||!(await checkPass(p,r.ph))){await loginFail(env,H,ip,u);await sleep(700);return {err:'اسم المستخدم أو كلمة السر غير صحيحة'}}
   await logA(env,H,{u:r.u},'تسجيل دخول','');
   return {ok:1,token:await mkToken(env,r.u,r.ph)};
 }
@@ -170,6 +180,11 @@ async function usedPhotoIds(env,H){
     (await H.all(env,`SELECT ${cols.join(',')} FROM ${t}`)).forEach(r=>cols.forEach(k=>add(r[k])));
   return used;
 }
+async function r2List(env){
+  const out=[];let cursor;
+  do{const l=await env.MEDIA.list({prefix:'photo/',cursor,limit:1000});l.objects.forEach(o=>out.push({id:o.key.slice(6),ts:o.uploaded.getTime()}));cursor=l.truncated?l.cursor:undefined}while(cursor);
+  return out;
+}
 async function gzipB64(text){
   const cs=new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip')));
   const buf=new Uint8Array(await cs.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=8192)s+=String.fromCharCode(...buf.subarray(i,i+8192));return btoa(s);
@@ -226,12 +241,12 @@ export async function handleGas(env,req,H){
     if(!me||me.r!=='owner')return new Response('forbidden',{status:403});
     const r=await one(env,'SELECT ts,data FROM backups WHERE id=?',+url.searchParams.get('dl')||0);
     if(!r)return new Response('not found',{status:404});
-    return new Response(Uint8Array.from(atob(r.data),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="backup-'+fmt(r.ts).slice(0,10)+'.json.gz"'}});
+    return new Response(Uint8Array.from(atob(r.data),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':'application/gzip','Content-Disposition':'attachment; filename="backup-'+fmt(r.ts).slice(0,10)+'.json.gz"','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
   }
   let b;try{b=JSON.parse(await req.text())}catch(e){return J({err:'طلب غير صالح'})}
   const a=String(b.a||'');
   try{
-    if(a==='login')return J(await login(env,H,b));
+    if(a==='login')return J(await login(env,H,b,req.headers.get('CF-Connecting-IP')||''));
     const me=await auth(env,H,b.t);if(!me)return J({err:'auth'});
     if(!(a in MIN))return J({err:'إجراء غير معروف'});
     if((RK[me.r]||0)<MIN[a])return J({err:'ليست لديك صلاحية لهذا الإجراء'});
@@ -247,8 +262,13 @@ export async function handleGas(env,req,H){
       case 'upload':{
         const mime=String(b.mime||''),data=String(b.data||'');
         if(!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|webm))$/.test(mime))throw new Error('نوع الملف غير مدعوم');
-        if(!data||data.length>1900000)throw new Error('الملف أكبر من الحد المسموح (حوالي 1.4 ميجا). صغّره أو استخدم رابطًا مباشرًا.');
+        if(!data||data.length>(env.MEDIA?20000000:1900000))throw new Error(env.MEDIA?'الملف أكبر من الحد المسموح (حوالي 14 ميجا).':'الملف أكبر من الحد المسموح (حوالي 1.4 ميجا). صغّره أو استخدم رابطًا مباشرًا.');
         const id=crypto.randomUUID().replace(/-/g,'');
+        if(env.MEDIA){
+          await env.MEDIA.put('photo/'+id,Uint8Array.from(atob(data),ch=>ch.charCodeAt(0)),{httpMetadata:{contentType:mime}});
+          await logA(env,H,me,'رفع ملف',mime);
+          return J({ok:1,url:origin+'/photo/'+id});
+        }
         await run(env,'INSERT INTO photos(id,ts,data) VALUES(?,?,?)',id,Date.now(),(mime==='image/jpeg'?'':mime+'|')+data);
         await logA(env,H,me,'رفع ملف',mime);
         return J({ok:1,url:origin+'/photo/'+id});
@@ -434,15 +454,31 @@ export async function handleGas(env,req,H){
       case 'bkStatus':{
         const fl=await all(env,'SELECT id,ts,kind,by,log,size FROM backups ORDER BY id DESC LIMIT 14'),l=fl[0];
         let lg=[];try{lg=l?JSON.parse(l.log||'[]'):[]}catch(e){}
-        return J({last:l?{ts:fmt(l.ts),kind:l.kind,by:l.by,log:lg}:null,trigger:true,photos:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n,
+        return J({last:l?{ts:fmt(l.ts),kind:l.kind,by:l.by,log:lg}:null,trigger:true,photos:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n+(env.MEDIA?(await r2List(env)).length:0),r2:!!env.MEDIA,d1:(await one(env,'SELECT COUNT(*) AS n FROM photos')).n,
           files:fl.map(f=>({n:'نسخة '+fmt(f.ts),d:Math.round((f.size||0)*0.75/1024)+' KB • '+(f.kind||''),u:origin+'/api/gas?dl='+f.id+'&tk='+encodeURIComponent(b.t)}))});
+      }
+      case 'photosMove':{
+        if(!env.MEDIA)throw new Error('الـ bucket غير مربوط (binding MEDIA)');
+        const rows=await all(env,'SELECT id,ts,data FROM photos ORDER BY ts LIMIT 5');let moved=0;
+        for(const r of rows){
+          let pd=String(r.data||''),mime='image/jpeg';const bi=pd.indexOf('|');if(bi>0&&bi<30){mime=pd.slice(0,bi);pd=pd.slice(bi+1)}
+          await env.MEDIA.put('photo/'+r.id,Uint8Array.from(atob(pd),ch=>ch.charCodeAt(0)),{httpMetadata:{contentType:mime}});
+          if(!(await env.MEDIA.head('photo/'+r.id)))throw new Error('فشل التحقق من الصورة '+r.id.slice(0,8));
+          await run(env,'DELETE FROM photos WHERE id=?',r.id);moved++;
+        }
+        const left=(await one(env,'SELECT COUNT(*) AS n FROM photos')).n;
+        if(moved&&!left)await logA(env,H,me,ACT.photosMove,'اكتمل');
+        return J({ok:1,moved,remaining:left});
       }
       case 'bkRun':await runBackup(env,H,'يدوي',me.u);await logA(env,H,me,ACT.bkRun,'');return J({ok:1});
       case 'bkScan':case 'bkClean':{
         const used=await usedPhotoIds(env,H),old=Date.now()-7*864e5;
-        const rows=await all(env,'SELECT id,ts FROM photos'),unused=rows.filter(r=>!used.has(r.id)&&r.ts<old);
-        if(a==='bkClean'){for(let i=0;i<unused.length;i+=50)await env.DB.batch(unused.slice(i,i+50).map(r=>env.DB.prepare('DELETE FROM photos WHERE id=?').bind(r.id)));await logA(env,H,me,ACT.bkClean,unused.length+' صورة')}
-        return J({res:{found:rows.length,deleted:unused.length,remaining:0,names:unused.slice(0,20).map(r=>r.id.slice(0,8)+'… ('+fmt(r.ts).slice(0,10)+')')}});
+        const rows=await all(env,'SELECT id,ts FROM photos'),r2=env.MEDIA?await r2List(env):[];
+        const unused=[...rows.map(r=>({...r,r2:0})),...r2.map(r=>({...r,r2:1}))].filter(r=>!used.has(r.id)&&r.ts<old);
+        if(a==='bkClean'){const du=unused.filter(r=>!r.r2),ru=unused.filter(r=>r.r2);
+          for(let i=0;i<du.length;i+=50)await env.DB.batch(du.slice(i,i+50).map(r=>env.DB.prepare('DELETE FROM photos WHERE id=?').bind(r.id)));
+          for(let i=0;i<ru.length;i+=500)await env.MEDIA.delete(ru.slice(i,i+500).map(r=>'photo/'+r.id));await logA(env,H,me,ACT.bkClean,unused.length+' صورة')}
+        return J({res:{found:rows.length+r2.length,deleted:unused.length,remaining:0,names:unused.slice(0,20).map(r=>r.id.slice(0,8)+'… ('+fmt(r.ts).slice(0,10)+')')}});
       }
     }
     return J({err:'إجراء غير معروف'});
